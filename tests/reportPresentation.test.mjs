@@ -5,6 +5,7 @@ import test from "node:test";
 const appSource = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 const themeV013Source = readFileSync(new URL("../src/styles/theme-v013.css", import.meta.url), "utf8");
+const workspaceStyles = readFileSync(new URL("../src/styles/workspaces.css", import.meta.url), "utf8");
 const groupingSource = readFileSync(new URL("../src/glassGrouping.js", import.meta.url), "utf8");
 
 function sourceBetween(start, end) {
@@ -28,6 +29,24 @@ test("report previews contain no edit-order controls while interactive screens r
 
   assert.match(appSource, /className="status-actions"[\s\S]*title="تعديل الطلب"[\s\S]*openOrderEditor\(order\)/);
   assert.match(appSource, /<StatementTable statement=\{statement\} onOpen=\{onOpen\} canEditOrder=\{canEditOrder\}/);
+});
+
+test("supplier account statements use concise order summaries without glass-line detail", () => {
+  const supplierReports = sourceBetween("function SupplierStatementOrderSummaryHeader(", "function ReportHeader(");
+  const supplierExcel = sourceBetween("async function exportSupplierExcel(", "function sanitizeOrderStatusReportCosts(");
+
+  assert.match(supplierReports, /supplierOrderRowTone\(\{ status: order\.status, totalCost: order\.cost \}\)/);
+  assert.match(supplierReports, /رقم الطلب[\s\S]*التاريخ[\s\S]*رقم الإذن[\s\S]*العميل \/ المشروع[\s\S]*إجمالي الطلب[\s\S]*حالة الأوردر/);
+  assert.match(supplierReports, /SupplierStatementGroupEntries/);
+  assert.doesNotMatch(supplierReports, /supplier-statement-detail-row|order\.rows\.map|تكلفة البند/);
+
+  assert.match(styleSource, /\.supplier-statement-order-block\s*\{[\s\S]*border-left:\s*4px solid/);
+  assert.match(styleSource, /\.supplier-statement-order-block--delivered\s*\{[\s\S]*--supplier-statement-tone/);
+  assert.match(styleSource, /\.supplier-statement-order-block--ordered\s*\{[\s\S]*--supplier-statement-tone/);
+  assert.match(styleSource, /\.supplier-statement-order-block--zero-cost\s*\{[\s\S]*--supplier-statement-tone/);
+
+  assert.match(supplierExcel, /"إجمالي الطلب",\s*"حالة الأوردر"/);
+  assert.doesNotMatch(supplierExcel, /transaction\.rows|order\.rows|تكلفة البند|المساحة م2/);
 });
 
 test("print and PDF clones physically remove report edit controls", () => {
@@ -113,14 +132,15 @@ test("order report splits only unequal double or triplex layer measurements into
   assert.match(styleSource, /\.report-row > span\s*\{[\s\S]*border-left:\s*1px solid var\(--report-border\)/);
 });
 
-test("compact desktop entry layout is scoped away from full desktop and mobile", () => {
-  assert.match(appSource, /className="panel entry-order-panel"/);
-  assert.match(appSource, /"stack",\s*"entry-screen"/);
-  assert.match(styleSource, /\.stack\.entry-screen\s*\{[\s\S]*grid-auto-rows:\s*max-content/);
-  assert.match(styleSource, /@media \(min-width: 820px\) and \(max-width: 1050px\)\s*\{[\s\S]*\.workspace > \.entry-screen > \.entry-order-panel/);
-  assert.match(styleSource, /\.entry-order-panel \.form-grid\s*\{[\s\S]*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(styleSource, /\.table-panel:not\(\.fullscreen-table\) > \.panel-head > \.actions\s*\{[\s\S]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(styleSource, /> \.table-panel:not\(\.fullscreen-table\)\s*\{[\s\S]*overflow:\s*hidden/);
+test("entry uses native disclosures while the table and primary commands stay outside them", () => {
+  const entry = sourceBetween("function EntryView(", "function RowDeleteModal(");
+  const disclosure = sourceBetween("function WorkspaceDisclosure(", "function FillDownCell(");
+  assert.match(disclosure, /<details[^>]+>\s*<summary>/);
+  assert.doesNotMatch(disclosure, /<details[^>]*\sopen=/);
+  assert.match(entry, /className="entry-commandbar"[\s\S]*?onClick=\{addRow\}[\s\S]*?onClick=\{handleSave\}[\s\S]*?<\/header>\s*<div className="entry-disclosures"/);
+  assert.match(entry, /className="entry-order-details"[\s\S]*?<SupplierCostOverrideControl[\s\S]*?<\/WorkspaceDisclosure>/);
+  assert.match(entry, /className="entry-table-options"[\s\S]*?onClick=\{handleExportPdf\}[\s\S]*?<\/WorkspaceDisclosure>[\s\S]*?className="table-scroll"/);
+  assert.match(entry, /details\.open = true;\s*const field = details\.querySelector/);
 });
 
 test("double-glass layer rows have visible section separators", () => {
@@ -153,10 +173,20 @@ test("dense order-status controls use concise workflow labels without changing r
   assert.match(appSource, /function statusLabel\(value\)\s*\{[\s\S]*?return orderStatusDef\(value\)\.label/);
 });
 
-test("mobile full order-entry layout does not keep the main form sticky over the table", () => {
-  assert.match(styleSource, /@media \(max-width: 680px\)\s*\{[\s\S]*\.workspace > \.entry-screen > \.entry-order-panel\s*\{[\s\S]*position:\s*static/);
-  assert.match(styleSource, /@media \(max-width: 680px\)\s*\{[\s\S]*\.table-panel > \.panel-head\s*\{[\s\S]*position:\s*static/);
-  assert.match(styleSource, /@media \(max-width: 680px\)\s*\{[\s\S]*\.entry-order-panel > \.panel-head > \.actions\s*\{[\s\S]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+test("mobile entry leaves room for measurements and preserves touch scrolling", () => {
+  const entry = sourceBetween("function EntryView(", "function RowDeleteModal(");
+  assert.match(workspaceStyles, /@media \(max-width: 700px\)\s*\{[\s\S]*--entry-description-limit:[\s\S]*--entry-mode-limit:/);
+  assert.match(workspaceStyles, /\.entry-worksheet > \.table-scroll\s*\{[^}]*min-block-size:[^}]*touch-action: manipulation/);
+  assert.match(entry, /event\.pointerType === "touch"[\s\S]*?setSelectionToCell\(nextCell\);\s*return;[\s\S]*?beginRangeDrag\(rowIndex, column, event\)/);
+});
+
+test("status search and reports stay visible with status filters folded in both builds", () => {
+  for (const view of [
+    sourceBetween("function OrdersStatusView(", "function WorkflowStatusConfirmationDialog("),
+    sourceBetween("function StatusVariantApp(", "function SupplierFilterPopup(")
+  ]) {
+    assert.match(view, /className="status-workspace-commandbar"[\s\S]*?<SearchBox[\s\S]*?<WorkspaceDisclosure[^>]*status-workspace-filters/);
+  }
 });
 
 test("appearance logo changes support admin global persistence and user local overrides", () => {

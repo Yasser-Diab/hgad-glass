@@ -21,7 +21,9 @@ test("smart-table inputs keep stable row identity and consume the complete input
   assert.match(entrySource, /<GlassRowEditor\s+[\s\S]*?key=\{row\.id\}/);
   assert.match(rowEditorSource, /onChange=\{\(e\) => onCellValueChange\(index, "notes", e\.target\.value\)\}/);
   assert.match(rowEditorSource, /onChange=\{\(e\) => onCellValueChange\(index, "rowCode", e\.target\.value\)\}/);
-  assert.match(changeHandler, /setCellValue\(rowIndex, column, value/);
+  assert.match(changeHandler, /if \(!options\.commit\) \{[\s\S]*setCellDraftValues\(\(current\) => \(\{ \.\.\.current, \[key\]: value \}\)\)[\s\S]*return;/);
+  assert.match(changeHandler, /const committedValue = normalizedCellDraftValue\(column, value\)/);
+  assert.match(changeHandler, /setCellValue\(rowIndex, column, committedValue/);
   assert.doesNotMatch(changeHandler, /nativeEvent\.data|event\.key|slice\(-1\)|blur\(/);
   assert.match(cellSetter, /const stableRowId = rowIdAt\(rowIndex\)/);
   assert.match(cellSetter, /rows\.findIndex\(\(row\) => row\.id === stableRowId\)/);
@@ -43,7 +45,8 @@ test("notes editing resolves rows from the live draft before focusing the input"
   assert.match(startEditingSource, /const rows = currentRows\(\)/);
   assert.match(startEditingSource, /readRowCellValue\(rows\[rowIndex\], cell\.column\)/);
   assert.match(startEditingSource, /flushSync\(\(\) => \{[\s\S]*setEditingCell\(nextCell\)/);
-  assert.match(startEditingSource, /flushSync\(\(\) => \{[\s\S]*setCellValue\(rowIndex, cell\.column, initialText/);
+  assert.match(startEditingSource, /setCellDraftValues\(\(current\) => \(\{ \.\.\.current, \[cellDraftKey\(rowIndex, cell\.column, nextCell\.rowId\)\]: initialText \}\)\)/);
+  assert.doesNotMatch(startEditingSource, /setCellValue\(rowIndex, cell\.column, initialText/);
   assert.doesNotMatch(startEditingSource, /requestAnimationFrame\(\(\) => \{[\s\S]*focusEntryTableControl/);
   assert.match(startEditingSource, /immediate:\s*true/);
   assert.match(focusRestoreSource, /const immediate = options\.immediate === true/);
@@ -123,8 +126,8 @@ test("table dropdown controls and combo cells open from controls and Space", () 
   assert.match(comboSource, /onBlur=\{\(event\) => \{[\s\S]*setOpen\(false\)/);
   assert.match(comboSource, /readOnly=\{inputProps\.readOnly \|\| !editing\}/);
   assert.match(comboSource, /if \(!editing\) \{[\s\S]*inputProps\.onPointerDown\?\.\(event\);[\s\S]*return;/);
-  assert.match(comboSource, /onPointerDown=\{\(event\) => \{[\s\S]*event\.stopPropagation\(\);[\s\S]*setOpen\(\(current\) => !current\)/);
-  assert.match(comboSource, /className=\{optionIndex === activeIndex \? "combo-option active" : "combo-option"\}[\s\S]*onPointerDown=\{\(event\) => \{[\s\S]*commit\(option, \{ moveAfterCommit: false \}\)/);
+  assert.match(comboSource, /onPointerDown=\{\(event\) => \{[\s\S]*event\.stopPropagation\(\);[\s\S]*if \(open\) setOpen\(false\);[\s\S]*else openMenu\(\)/);
+  assert.match(comboSource, /className=\{optionIndex === activeIndex \? "combo-option active" : "combo-option"\}[\s\S]*onMouseDown=\{preventCancelableDefault\}[\s\S]*onClick=\{\(event\) => \{[\s\S]*commit\(option, \{ moveAfterCommit: false \}\)/);
   assert.match(fillDownSource, /onPointerDown=\{\(event\) => \{[\s\S]*event\.stopPropagation\(\);[\s\S]*onCopyDown\?\.\(column\)/);
   assert.doesNotMatch(fillDownSource, /onClick=\{\(event\) => \{[\s\S]*onCopyDown\?\.\(column\)/);
 });
@@ -140,14 +143,30 @@ test("thickness cell commits selected suggestions without truncating raw typed t
   assert.match(entrySource, /function cellDraftKey\(rowIndex, column/);
   assert.match(entrySource, /Object\.prototype\.hasOwnProperty\.call\(cellDraftValues, key\)\) return cellDraftValues\[key\]/);
   assert.match(changeHandler, /setCellDraftValues\(\(current\) => \(\{ \.\.\.current, \[key\]: value \}\)\)/);
-  assert.match(changeHandler, /\^layer\\d\+-thickness\$\/\.test\(column\) && !options\.commit/);
-  assert.match(changeHandler, /delete next\[key\]/);
+  assert.match(changeHandler, /if \(!options\.commit\) \{[\s\S]*setCellDraftValues/);
+  assert.match(changeHandler, /clearCellDraftValue\(key\)/);
   assert.doesNotMatch(changeHandler, /commitEditingCell\(nextCell\)/);
-  assert.match(commitSource, /normalizeThicknessText\(draftValue\)/);
+  assert.match(commitSource, /normalizedCellDraftValue\(cell\.column, cellDraftValues\[key\]\)/);
   assert.match(rowEditorSource, /<Combo \{\.\.\.comboCellProps\(`layer\$\{layerIndex\}-thickness`\)\}[\s\S]*dir="ltr"/);
   assert.match(rowEditorSource, /onChange=\{\(thickness, options\) => onCellValueChange\(index, `layer\$\{layerIndex\}-thickness`, thickness, options\)\}/);
   assert.match(rowEditorSource, /onSuggestionCommit=\{\(thickness\) => commitSuggestionAndMove\(`layer\$\{layerIndex\}-thickness`, thickness\)\}/);
   assert.match(comboSource, /onChange\(nextValue, \{ commit: true, source: "suggestion" \}\)/);
+});
+
+test("open combo commits the highlighted keyboard option before table navigation", () => {
+  const rowEditorSource = sourceSection("function GlassRowEditor(", "function thicknessMmValue(");
+  const comboSource = sourceSection("function Combo(", "function SearchBox(");
+
+  assert.match(comboSource, /event\.key === "Enter" && open && visibleOptions\[activeIndex\]/);
+  assert.match(comboSource, /event\.stopPropagation\(\);[\s\S]*event\.__glassComboCommitted = true/);
+  assert.match(comboSource, /flushSync\(\(\) => \{[\s\S]*onSuggestionCommit\(nextValue, \{ commit: true \}\)/);
+  assert.match(rowEditorSource, /function commitSuggestionAndMove\(column, nextValue\) \{[\s\S]*onCellValueChange\(index, column, nextValue, \{ commit: true, finishEditing: true \}\)[\s\S]*onCellCommitMove\(index, column, \{ alreadyCommitted: true \}\)/);
+  assert.match(mainSource, /if \(!alreadyCommitted\) commitEditingCell\(makeTableCell\(rowIndex, column\)\)/);
+  assert.match(comboSource, /role="combobox"/);
+  assert.match(comboSource, /aria-activedescendant=\{activeOptionId\}/);
+  assert.match(comboSource, /const selectedIndex = menuOptions\.findIndex[\s\S]*setFiltering\(false\);[\s\S]*setActiveIndex\(selectedIndex >= 0 \? selectedIndex/);
+  assert.match(comboSource, /id=\{listboxId\} className="combo-menu" role="listbox"/);
+  assert.doesNotMatch(comboSource, /3000|openWithNavigationDelay/);
 });
 
 test("lost pointer capture always releases smart-table interaction state", () => {

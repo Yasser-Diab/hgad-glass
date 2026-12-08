@@ -17,6 +17,14 @@ buildscript {
 
 apply from: "variables.gradle"
 
+def ydExternalBuildRoot = System.getenv("YD_ANDROID_BUILD_DIR")
+if (ydExternalBuildRoot) {
+    rootProject.buildDir = new File(ydExternalBuildRoot, "root")
+    subprojects { project ->
+        project.buildDir = new File(ydExternalBuildRoot, project.name)
+    }
+}
+
 allprojects {
     repositories {
         google()

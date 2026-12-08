@@ -7,7 +7,9 @@ android {
   }
 }
 
-apply from: "../capacitor-cordova-android-plugins/cordova.variables.gradle"
+def generatedCordovaVariables = new File(rootProject.projectDir, "capacitor-cordova-android-plugins/cordova.variables.gradle")
+def localCordovaVariables = new File(rootProject.projectDir, "capacitor-cordova-android-plugins-local/cordova.variables.gradle")
+apply from: generatedCordovaVariables.isFile() ? generatedCordovaVariables : localCordovaVariables
 dependencies {
     implementation project(':capacitor-filesystem')
     implementation project(':capacitor-share')

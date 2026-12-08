@@ -1,6 +1,6 @@
 {
   "name": "yd-glass-manager",
-  "version": "0.1.14",
+  "version": "0.1.16",
   "description": "Glass Orders, Suppliers & Manufacturing",
   "author": "Yasser Diab",
   "private": true,
@@ -11,7 +11,7 @@
     "local:server": "node server/index.mjs",
     "build:web": "vite build --mode full --emptyOutDir --outDir dist",
     "build:status": "vite build --mode status --emptyOutDir --outDir dist-status",
-    "dist:win": "npm run build:web && electron-builder --win nsis --config.directories.output=dist-installer/v0.1.14",
+    "dist:win": "npm run build:web && powershell -ExecutionPolicy Bypass -File scripts/build_windows_release.ps1",
     "android:add": "cap add android",
     "android:sync": "npm run build:web && cap sync android",
     "android:sync:full": "npm run build:web && cap sync android",

@@ -46,6 +46,7 @@ const windowStatePath = path.join(app.getPath("userData"), "window-state.json");
 const offlineQueuePath = path.join(app.getPath("userData"), "offline-queue.json");
 const offlineSnapshotPath = path.join(app.getPath("userData"), "offline-snapshot.json");
 const botSettingsPath = path.join(app.getPath("userData"), "telegram-bot-settings.json");
+const botTopicStatePath = path.join(app.getPath("userData"), "telegram-bot-topics.json");
 const shutdownLogPath = path.join(app.getPath("userData"), "shutdown.log");
 const BROWSER_SERVER_HOST = "127.0.0.1";
 const BROWSER_SERVER_PORT = 5174;
@@ -249,6 +250,13 @@ function normalizeTelegramSupabaseSession(session = {}) {
     refreshToken: String(session.refreshToken || "")
   };
   return Object.values(normalized).every(Boolean) ? normalized : null;
+}
+
+function telegramSessionsMatch(left = {}, right = {}) {
+  return left?.supabaseUrl === right?.supabaseUrl
+    && left?.supabaseKey === right?.supabaseKey
+    && left?.accessToken === right?.accessToken
+    && left?.refreshToken === right?.refreshToken;
 }
 
 function publicBotSettings(settings = readBotSettings()) {
@@ -1111,7 +1119,8 @@ async function startTelegramBot(options = {}) {
         VITE_SUPABASE_URL: runSession.supabaseUrl,
         VITE_SUPABASE_ANON_KEY: runSession.supabaseKey,
         TELEGRAM_SUPABASE_ACCESS_TOKEN: runSession.accessToken,
-        TELEGRAM_SUPABASE_REFRESH_TOKEN: runSession.refreshToken
+        TELEGRAM_SUPABASE_REFRESH_TOKEN: runSession.refreshToken,
+        GLASS_ORDERS_BOT_STATE_PATH: botTopicStatePath
       }
     }), "Telegram bot");
   } catch (error) {
@@ -1184,8 +1193,14 @@ async function syncTelegramBotSession(session = {}) {
     telegramBotState = readBotSettings().enabled ? "waiting_for_session" : "stopped";
     return botStatus();
   }
+  const sessionChanged = !telegramSessionsMatch(telegramSupabaseSession, normalized);
   telegramSupabaseSession = normalized;
-  if (readBotSettings().enabled && !(telegramBotProcess && !telegramBotProcess.killed)) {
+  const settings = readBotSettings();
+  if (settings.enabled && sessionChanged && telegramBotProcess && !telegramBotProcess.killed) {
+    pushBotLog("Telegram bot session refreshed; restarting helper.");
+    await stopTelegramBot({ remember: false });
+  }
+  if (settings.enabled && !(telegramBotProcess && !telegramBotProcess.killed)) {
     return startTelegramBot({ ...normalized, remember: false });
   }
   return botStatus();

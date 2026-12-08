@@ -53,6 +53,22 @@ test("cross-user refresh publishes only a revision signal", () => {
   assert.match(source, /useSupabaseDataSync\(currentUser, async \(\) => \{/);
 });
 
+test("a refreshed session rebinds realtime data and the desktop Telegram helper", () => {
+  const lifecycle = sourceSection("function useSupabaseSessionLifecycle(", "async function saveOrderToStore(");
+  const syncHook = sourceSection("function useSupabaseDataSync(", "function useSupabaseSessionLifecycle(");
+
+  assert.match(lifecycle, /event === "TOKEN_REFRESHED"/);
+  assert.match(lifecycle, /client\.auth\.getSession\(\)/);
+  assert.match(lifecycle, /syncDesktopTelegramSession\(true, session\)/);
+  assert.match(lifecycle, /window\.addEventListener\("focus", resumeSessionCheck\)/);
+  assert.match(lifecycle, /document\.addEventListener\("visibilitychange", resumeSessionCheck\)/);
+  assert.match(lifecycle, /10 \* 60 \* 1000/);
+  assert.match(syncHook, /sessionRefreshEpoch > 0/);
+  assert.match(syncHook, /\[currentUser\?\.id, sessionRefreshEpoch\]/);
+  assert.match(source, /const \[sessionRefreshEpoch, setSessionRefreshEpoch\] = useState\(0\)/);
+  assert.match(source, /onSessionRefresh: \(\) => setSessionRefreshEpoch/);
+});
+
 test("status conflicts refresh canonical data instead of rolling back to stale state", () => {
   const updateOrderStatus = sourceSection("async function updateOrderStatus(", "async function updateSupplierLumpSumCost(");
 

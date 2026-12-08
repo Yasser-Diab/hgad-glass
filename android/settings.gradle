@@ -1,5 +1,7 @@
 include ':app'
 include ':capacitor-cordova-android-plugins'
-project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
+def generatedCordovaPlugins = new File('./capacitor-cordova-android-plugins/')
+def localCordovaPlugins = new File('./capacitor-cordova-android-plugins-local/')
+project(':capacitor-cordova-android-plugins').projectDir = new File(generatedCordovaPlugins, 'build.gradle').isFile() ? generatedCordovaPlugins : localCordovaPlugins
 
 apply from: 'capacitor.settings.gradle'

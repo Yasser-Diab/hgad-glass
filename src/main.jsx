@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
@@ -13,6 +13,7 @@ import {
   Building2,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
   Circle,
   CloudOff,
@@ -49,6 +50,7 @@ import {
   Search,
   Server,
   Settings,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   Trash2,
@@ -91,6 +93,10 @@ import {
   supplierLumpSumCostState
 } from "./orderCostOverride.js";
 import {
+  supplierOrderCustomerProject,
+  supplierOrderRowTone
+} from "./supplierOrderSummary.js";
+import {
   RECEIPT_STATUS,
   ReceiptValidationError,
   applyReceiptBatch,
@@ -112,6 +118,7 @@ import {
 import { groupGlassReceiptEntries } from "./glassGrouping.js";
 import "./styles.css";
 import "./styles/theme-v013.css";
+import "./styles/workspaces.css";
 
 const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
 const APP_VARIANT = import.meta.env.VITE_APP_VARIANT === "status" || import.meta.env.MODE === "status" ? "status" : "full";
@@ -3322,13 +3329,8 @@ function getSupabaseClient() {
   return supabaseClientCache.client;
 }
 
-async function currentTelegramSupabaseSession() {
+function telegramSupabaseSessionPayload(session) {
   const config = supabaseConfig();
-  const client = getSupabaseClient();
-  if (!client || !hasSupabaseConfig()) throw new Error("الاتصال غير متاح.");
-  const result = await client.auth.getSession();
-  if (result.error) throw result.error;
-  const session = result.data?.session;
   if (!session?.access_token || !session?.refresh_token) {
     throw new Error("انتهى تسجيل الدخول. سجل الدخول مرة أخرى.");
   }
@@ -3340,10 +3342,21 @@ async function currentTelegramSupabaseSession() {
   };
 }
 
-async function syncDesktopTelegramSession(active = true) {
+async function currentTelegramSupabaseSession() {
+  const client = getSupabaseClient();
+  if (!client || !hasSupabaseConfig()) throw new Error("الاتصال غير متاح.");
+  const result = await client.auth.getSession();
+  if (result.error) throw result.error;
+  return telegramSupabaseSessionPayload(result.data?.session);
+}
+
+async function syncDesktopTelegramSession(active = true, session = null) {
   if (!window.glassOrdersDesktop?.syncTelegramBotSession) return null;
   if (!active) return window.glassOrdersDesktop.syncTelegramBotSession({});
-  return window.glassOrdersDesktop.syncTelegramBotSession(await currentTelegramSupabaseSession());
+  const payload = session
+    ? telegramSupabaseSessionPayload(session)
+    : await currentTelegramSupabaseSession();
+  return window.glassOrdersDesktop.syncTelegramBotSession(payload);
 }
 
 function resetSupabaseClientCache() {
@@ -4276,7 +4289,7 @@ async function loadData() {
   };
 }
 
-function useSupabaseDataSync(currentUser, onRemoteChange) {
+function useSupabaseDataSync(currentUser, onRemoteChange, sessionRefreshEpoch = 0) {
   const remoteChangeRef = useRef(onRemoteChange);
   useEffect(() => {
     remoteChangeRef.current = onRemoteChange;
@@ -4349,6 +4362,7 @@ function useSupabaseDataSync(currentUser, onRemoteChange) {
     const pollTimer = window.setInterval(checkVisibleRevision, GLASS_SYNC_POLL_INTERVAL_MS);
     window.addEventListener("focus", checkVisibleRevision);
     document.addEventListener("visibilitychange", checkVisibleRevision);
+    if (sessionRefreshEpoch > 0) refreshFromRemote();
 
     return () => {
       active = false;
@@ -4357,6 +4371,81 @@ function useSupabaseDataSync(currentUser, onRemoteChange) {
       window.removeEventListener("focus", checkVisibleRevision);
       document.removeEventListener("visibilitychange", checkVisibleRevision);
       client.removeChannel(channel).catch(() => null);
+    };
+  }, [currentUser?.id, sessionRefreshEpoch]);
+}
+
+function useSupabaseSessionLifecycle(currentUser, handlers = {}) {
+  const currentUserRef = useRef(currentUser);
+  const handlersRef = useRef(handlers);
+  const lastAccessTokenRef = useRef("");
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+    handlersRef.current = handlers;
+  }, [currentUser, handlers]);
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) return undefined;
+    let active = true;
+    let sessionCheckInFlight = false;
+    let lastResumeCheckAt = 0;
+
+    function syncRefreshedSession(session, forceRemoteReconnect = false) {
+      if (!session?.access_token || !currentUserRef.current?.id) return;
+      const tokenChanged = lastAccessTokenRef.current !== session.access_token;
+      if (!tokenChanged && !forceRemoteReconnect) return;
+      lastAccessTokenRef.current = session.access_token;
+      window.setTimeout(() => {
+        if (!active) return;
+        syncDesktopTelegramSession(true, session).catch((error) => {
+          console.warn(maskSensitiveText(`Telegram session refresh skipped: ${safeErrorMessage(error)}`));
+        });
+        handlersRef.current.onSessionRefresh?.();
+      }, 0);
+    }
+
+    async function verifyCurrentSession(forceRemoteReconnect = false) {
+      if (sessionCheckInFlight || !currentUserRef.current?.id) return;
+      sessionCheckInFlight = true;
+      try {
+        const result = await client.auth.getSession();
+        if (result.error) throw result.error;
+        syncRefreshedSession(result.data?.session, forceRemoteReconnect);
+      } catch (error) {
+        console.warn(maskSensitiveText(`Supabase session health check skipped: ${safeErrorMessage(error)}`));
+      } finally {
+        sessionCheckInFlight = false;
+      }
+    }
+
+    function resumeSessionCheck() {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastResumeCheckAt < 900) return;
+      lastResumeCheckAt = now;
+      verifyCurrentSession(true);
+    }
+
+    const { data: listener } = client.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        handlersRef.current.onPasswordRecovery?.();
+        return;
+      }
+      if (event === "TOKEN_REFRESHED") syncRefreshedSession(session);
+    });
+    const healthTimer = window.setInterval(() => verifyCurrentSession(false), 10 * 60 * 1000);
+    window.addEventListener("focus", resumeSessionCheck);
+    document.addEventListener("visibilitychange", resumeSessionCheck);
+    verifyCurrentSession(false);
+
+    return () => {
+      active = false;
+      window.clearInterval(healthTimer);
+      window.removeEventListener("focus", resumeSessionCheck);
+      document.removeEventListener("visibilitychange", resumeSessionCheck);
+      listener?.subscription?.unsubscribe?.();
     };
   }, [currentUser?.id]);
 }
@@ -5032,7 +5121,12 @@ function App() {
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState(null);
+  const [sessionRefreshEpoch, setSessionRefreshEpoch] = useState(0);
   useDesktopPasswordRecovery(setPasswordRecoveryOpen, setMessage, setCurrentUser);
+  useSupabaseSessionLifecycle(currentUser, {
+    onPasswordRecovery: () => setPasswordRecoveryOpen(true),
+    onSessionRefresh: () => setSessionRefreshEpoch((value) => value + 1)
+  });
   const saveInFlightRef = useRef(false);
   const savePromiseRef = useRef(null);
   const saveRecoveryCheckedRef = useRef(false);
@@ -5064,7 +5158,7 @@ function App() {
     const next = await loadData();
     replaceAppData(next);
     setPendingSyncCount(readOfflineQueue().length);
-  });
+  }, sessionRefreshEpoch);
 
   function currentAppSnapshot() {
     const state = appStateRef.current || { activeTab, data, draft, draftSavedMarker };
@@ -5571,15 +5665,6 @@ function App() {
       else if (TABS.some(([id]) => id === target)) navigateToTab(target);
     });
   }, [data.orders]);
-
-  useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) return undefined;
-    const { data } = client.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") setPasswordRecoveryOpen(true);
-    });
-    return () => data?.subscription?.unsubscribe?.();
-  }, []);
 
   useEffect(() => {
     if (activeTab !== "entry") return;
@@ -6461,7 +6546,7 @@ function App() {
             <button className="icon-button" title={`تراجع — Ctrl+Z${historyStatus.canUndo ? `: ${historyStatus.undoLabel}` : ""}`} disabled={!historyStatus.canUndo} onClick={undoAppState}><Undo2 size={18} /></button>
             <button className="icon-button" title={`إعادة — Ctrl+Y${historyStatus.canRedo ? `: ${historyStatus.redoLabel}` : ""}`} disabled={!historyStatus.canRedo} onClick={redoAppState}><Redo2 size={18} /></button>
             <button className="icon-button" title="تحديث" onClick={refresh}><RefreshCw size={18} /></button>
-            <button className="primary" onClick={() => newOrder()}><Plus size={18} />طلب جديد</button>
+            <button className="primary top-new-order" onClick={() => newOrder()} title="طلب جديد"><Plus size={18} /><span>طلب جديد</span></button>
             <button className="icon-button" title="خروج" onClick={logout}><LogOut size={18} /></button>
           </div>
         </header>
@@ -7047,6 +7132,9 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
   const [entryRowHeights, setEntryRowHeights] = useState({});
   const tableScrollRef = useRef(null);
   const addRowButtonRef = useRef(null);
+  const orderDetailsRef = useRef(null);
+  const tableOptionsRef = useRef(null);
+  const fullscreenButtonRef = useRef(null);
   const draftRef = useRef(draft);
   const pendingTableFocusRef = useRef(null);
   const rangeDragRef = useRef(null);
@@ -7073,7 +7161,7 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     const resolvedRow = pending.rowId
       ? draft.rows.findIndex((row) => row.id === pending.rowId)
       : pending.row;
-    focusEntryTableControl(resolvedRow >= 0 ? resolvedRow : Math.min(pending.row || 0, draft.rows.length - 1), pending.column);
+    focusEntryTableControl(resolvedRow >= 0 ? resolvedRow : Math.min(pending.row || 0, draft.rows.length - 1), pending.column, 0, { immediate: true });
   }, [draft.rows]);
 
   useEffect(() => {
@@ -7316,7 +7404,7 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     const newRow = makeRow();
     setInvalidRowIndex(null);
     rememberRows(draft.rows, { force: true, label: "إضافة صف", key: "add-row" });
-    pendingTableFocusRef.current = { row: draft.rows.length, rowId: newRow.id, column: "rowCode" };
+    pendingTableFocusRef.current = { row: draft.rows.length, rowId: newRow.id, column: "layer0-width" };
     setDraft((current) => ({ ...current, rows: [...(current.rows || []), newRow] }));
   }
   function focusAddRowControl() {
@@ -7351,7 +7439,7 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
       if (attempt < 8) window.setTimeout(() => openEntryTableDropdown(rowIndex, column, attempt + 1), 30);
       return false;
     }
-    target.closest(".table-entry")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+    revealTableCell(rowIndex, column);
     if (target.tagName === "SELECT") {
       target.focus?.();
       try {
@@ -7388,10 +7476,9 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
   }
   function focusEntryTableControl(rowIndex, column = "rowCode", attempt = 0, options = {}) {
     const fallbackColumns = options.exact ? [column] : [column, "rowCode", "notes", "quantity", "mode"];
-    const selectors = fallbackColumns.map((item) => tableControlSelector(rowIndex, item)).join(", ");
-    const target = document.querySelector(selectors);
+    const target = fallbackColumns.map((item) => document.querySelector(tableControlSelector(rowIndex, item))).find(Boolean);
     if (target) {
-      target.closest(".table-entry")?.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+      revealTableCell(rowIndex, target.dataset.col);
       if (options.focus === false) return true;
       restoreRendererInputFocus({ preferredElement: target, select: options.select, caretEnd: options.caretEnd, immediate: options.immediate });
       return true;
@@ -7445,47 +7532,62 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     }
     return { row: nextRow, ok: true };
   }
+  function normalizedCellDraftValue(column, value) {
+    return /^layer\d+-thickness$/.test(column)
+      ? normalizeThicknessText(value)
+      : value;
+  }
+  function hasCellValueChanged(rowIndex, column, nextValue) {
+    const currentValue = readRowCellValue(currentRows()[rowIndex], column);
+    return String(currentValue ?? "") !== String(nextValue ?? "");
+  }
+  function clearCellDraftValue(key) {
+    setCellDraftValues((current) => {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
   function commitEditingCell(cell = editingCell) {
-    if (cell?.column) {
-      const rowIndex = rowIndexForCell(cell);
-      if (rowIndex >= 0) {
-        const key = cellDraftKey(rowIndex, cell.column, cell.rowId);
-        if (Object.prototype.hasOwnProperty.call(cellDraftValues, key)) {
-          const draftValue = cellDraftValues[key];
-          const committedValue = /^layer\d+-thickness$/.test(cell.column)
-            ? normalizeThicknessText(draftValue)
-            : draftValue;
-          setCellValue(rowIndex, cell.column, committedValue, { remember: false });
-          setCellDraftValues((current) => {
-            if (!Object.prototype.hasOwnProperty.call(current, key)) return current;
-            const next = { ...current };
-            delete next[key];
-            return next;
-          });
+    let committed = false;
+    flushSync(() => {
+      if (cell?.column) {
+        const rowIndex = rowIndexForCell(cell);
+        if (rowIndex >= 0) {
+          const key = cellDraftKey(rowIndex, cell.column, cell.rowId);
+          if (Object.prototype.hasOwnProperty.call(cellDraftValues, key)) {
+            const committedValue = normalizedCellDraftValue(cell.column, cellDraftValues[key]);
+            if (hasCellValueChanged(rowIndex, cell.column, committedValue)) {
+              setCellValue(rowIndex, cell.column, committedValue, { label: "تعديل خلية" });
+              committed = true;
+            }
+            clearCellDraftValue(key);
+          }
         }
       }
-    }
-    setEditingCell(null);
-    return true;
+      setEditingCell(null);
+    });
+    return committed;
   }
   function handleCellDraftChange(rowIndex, column, value, options = {}) {
     const nextCell = makeTableCell(rowIndex, column);
     if (sameTableCell(editingCell, nextCell)) {
       const key = cellDraftKey(rowIndex, column, nextCell.rowId);
-      if (/^layer\d+-thickness$/.test(column) && !options.commit) {
+      if (!options.commit) {
         setCellDraftValues((current) => ({ ...current, [key]: value }));
         return;
       }
-      if (options.commit) {
-        setCellDraftValues((current) => {
-          if (!Object.prototype.hasOwnProperty.call(current, key)) return current;
-          const next = { ...current };
-          delete next[key];
-          return next;
+      const committedValue = normalizedCellDraftValue(column, value);
+      if (hasCellValueChanged(rowIndex, column, committedValue)) {
+        setCellValue(rowIndex, column, committedValue, {
+          label: options.label || "تعديل خلية",
+          remember: options.remember
         });
-      } else {
-        setCellDraftValues((current) => ({ ...current, [key]: value }));
       }
+      clearCellDraftValue(key);
+      if (options.finishEditing) setEditingCell(null);
+      return;
     }
     setCellValue(rowIndex, column, value, {
       label: options.label || "تعديل خلية",
@@ -7814,14 +7916,6 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
       setEditingCell(nextCell);
       setCellDraftValues((current) => ({ ...current, [cellDraftKey(rowIndex, cell.column, nextCell.rowId)]: initialText }));
     });
-    if (hasInitialText) {
-      flushSync(() => {
-        setCellValue(rowIndex, cell.column, initialText, {
-          forceHistory: true,
-          label: "تعديل خلية"
-        });
-      });
-    }
     focusEntryTableControl(rowIndex, cell.column, 0, {
       exact: true,
       select: false,
@@ -7981,12 +8075,18 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     if (editingCell && !sameTableCell(editingCell, nextCell)) {
       commitEditingCell();
     }
+    if (event.pointerType === "touch") {
+      event.stopPropagation();
+      setEditingCell(null);
+      setSelectionToCell(nextCell);
+      return;
+    }
     if (!rangeModifier && directControl) {
       preventCancelableDefault(event);
       event.stopPropagation();
       setEditingCell(null);
       setSelectionToCell(nextCell);
-      window.requestAnimationFrame(() => focusTableShell());
+      focusTableShell();
       return;
     }
     preventCancelableDefault(event);
@@ -8302,7 +8402,10 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     const rowIndex = rowIndexForCell(sourceCell);
     const column = sourceCell?.column;
     if (!Number.isInteger(rowIndex) || rowIndex < 0 || !column) return;
-    if (target?.closest(".combo.open") && !(event.ctrlKey || event.metaKey) && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) return;
+    if (target?.closest(".combo.open") && !(event.ctrlKey || event.metaKey) && (
+      ["ArrowDown", "ArrowUp", "Escape"].includes(event.key)
+      || (event.key === "Enter" && target.hasAttribute("aria-activedescendant"))
+    )) return;
     const editing = isEditingCell(rowIndex, column);
     const shortcutModifier = event.ctrlKey || event.metaKey;
     const arrowDirection = event.key === "ArrowDown"
@@ -8474,15 +8577,6 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     }
     return false;
   }
-  function validationSummary(errors = []) {
-    const uniqueMessages = [...new Set(errors.map((error) => error.message).filter(Boolean))];
-    const details = uniqueMessages.slice(0, 4).join("\n");
-    return [
-      "تعذر حفظ الطلب لوجود بيانات مطلوبة غير مكتملة.",
-      "برجاء استكمال الحقول المحددة ثم إعادة الحفظ.",
-      details
-    ].filter(Boolean).join("\n");
-  }
   function revealFirstSaveValidationError(error) {
     if (!error) return;
     if (error.scope === "row" && Number.isInteger(error.rowIndex)) {
@@ -8491,9 +8585,13 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
       return;
     }
     const focusField = error.focusField || error.field;
-    const target = document.querySelector(`[data-order-field="${focusField}"] input, [data-order-field="${focusField}"] select`);
-    target?.closest?.(".field")?.scrollIntoView?.({ block: "center", inline: "nearest", behavior: "smooth" });
-    restoreRendererInputFocus({ preferredElement: target });
+    const details = orderDetailsRef.current;
+    if (!details) return;
+    details.open = true;
+    const field = details.querySelector(`[data-order-field="${focusField}"]`);
+    const target = field?.querySelector("input, select");
+    field?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    restoreRendererInputFocus({ preferredElement: target, immediate: true });
   }
   function ensureOrderValidForSave() {
     const currentDraft = draftRef.current || draft;
@@ -8503,7 +8601,6 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
       return { ok: true, draft: currentDraft };
     }
     setValidationErrors(result.errors);
-    notify?.(validationSummary(result.errors));
     revealFirstSaveValidationError(result.errors[0]);
     return { ok: false, draft: currentDraft };
   }
@@ -8558,6 +8655,14 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
     updateRow(drawingFocusIndex, (row) => ({ ...row, expanded: false }));
     window.setTimeout(() => focusTableShell(), 40);
   }
+  function toggleTableFullScreen() {
+    commitEditingCell();
+    if (!tableFullScreen) {
+      if (orderDetailsRef.current) orderDetailsRef.current.open = false;
+      if (tableOptionsRef.current) tableOptionsRef.current.open = false;
+    }
+    setTableFullScreen((open) => !open);
+  }
   useEffect(() => {
     function handleEscape(event) {
       if (event.key !== "Escape") return;
@@ -8567,9 +8672,10 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
         return;
       }
       if (tableFullScreen) {
+        if (event.target?.closest?.(".combo.open")) return;
         preventCancelableDefault(event);
         setTableFullScreen(false);
-        window.setTimeout(() => focusTableShell(), 40);
+        fullscreenButtonRef.current?.focus({ preventScroll: true });
       }
     }
     window.addEventListener("keydown", handleEscape, true);
@@ -8578,7 +8684,6 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
   const entryStackClass = [
     "stack",
     "entry-screen",
-    tableFullScreen ? "table-fullscreen-active" : "",
     drawingFocusIndex >= 0 ? "drawing-mode-active" : ""
   ].filter(Boolean).join(" ");
   function isValidationErrorResolved(error = {}) {
@@ -8604,115 +8709,105 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
   );
   const validationKeys = new Set(unresolvedValidationErrors.map(validationErrorKey));
   const invalidRowIds = new Set(unresolvedValidationErrors.filter((error) => error.scope === "row").map((error) => error.rowId));
+  const orderValidationCount = unresolvedValidationErrors.filter((error) => error.scope === "order").length;
   const isValidationCellInvalid = (rowIndex, column) => {
     const rowId = draft.rows[rowIndex]?.id || `local-row-${rowIndex}`;
     return validationKeys.has(`${rowId}:${column}`);
   };
   return (
     <div className={entryStackClass}>
-      {drawingFocusIndex < 0 && <section className="panel entry-order-panel">
-        <div className="panel-head">
-          <div>
-            <h2>بيانات الطلب</h2>
-            <p>أدخل بيانات العميل والمورد والمشروع، ثم أضف مقاسات الزجاج في الجدول.</p>
+      <section className={drawingFocusIndex >= 0 ? "panel table-panel fullscreen-table" : `table-panel entry-worksheet${tableFullScreen ? " fullscreen-table" : ""}`}>
+        {drawingFocusIndex >= 0 ? (
+          <div className="panel-head">
+            <h2>رسم البند</h2>
+            <button type="button" onClick={closeDrawingFocus}><Minimize2 size={18} />رجوع للجدول</button>
           </div>
-          <div className="actions">
-            <button className="danger" onClick={onCancel} disabled={saving}><XCircle size={18} />{draft.id ? "إلغاء التعديل" : "مسح الإدخال"}</button>
-            <button onClick={handlePreview} disabled={saving}><Eye size={18} />معاينة</button>
-            <button onClick={handleExportPdf} disabled={saving}><FileDown size={18} />PDF</button>
-            <button onClick={handleExportExcel} disabled={saving}><Download size={18} />Excel</button>
-            <button className="primary" onClick={handleSave} disabled={saving}><Save size={18} />{saving ? "جار الحفظ..." : "حفظ"}</button>
-          </div>
-        </div>
-        {validationErrors.length > 0 && (
-          <div className="order-validation-summary" role="alert" aria-live="assertive">
-            <strong>تعذر حفظ الطلب لوجود بيانات مطلوبة غير مكتملة.</strong>
-            <span>{unresolvedValidationErrors.length ? "استكمل الحقول المحددة. كل بند يتم إصلاحه سيظهر بعلامة صح." : "تم استكمال البنود المطلوبة. يمكنك الحفظ الآن."}</span>
-            <ul>{validationErrors.map((error, index) => {
-              const resolved = isValidationErrorResolved(error);
-              return <li key={`${validationErrorKey(error)}-${index}`} className={resolved ? "resolved" : ""}>{resolved ? "✓" : "•"} {error.message}</li>;
-            })}</ul>
-          </div>
-        )}
-        <section className="order-readiness" aria-live="polite">
-          <strong>{orderReadiness.ready ? "الطلب جاهز للحفظ" : `استكمال البيانات ${orderReadiness.completeCount}/${orderReadiness.items.length}`}</strong>
-          <div className="order-readiness-list">
-            {orderReadiness.items.map((item) => (
-              <span className={`order-readiness-item ${item.complete ? "complete" : "incomplete"}`} key={item.id}>
-                {item.complete ? <CheckCircle2 size={14} /> : <Circle size={14} />}
-                {item.label}
-              </span>
-            ))}
-          </div>
-          {!orderReadiness.ready && orderReadiness.issues[0] && <p className="order-readiness-issues">{orderReadiness.issues[0]}</p>}
-        </section>
-        <div className="form-grid">
-          <Field label="رقم الطلب الداخلي"><input className="generated-id" dir="ltr" value={displayOrderNo(draft.orderNo)} readOnly title="رقم تلقائي لا يتكرر" /></Field>
-          <Field label="التاريخ" fieldKey="date" invalid={validationKeys.has("order:date")}><input type="date" dir="ltr" value={draft.date} aria-invalid={validationKeys.has("order:date")} onChange={(e) => patch({ date: e.target.value })} /></Field>
-          <Field label="حالة الطلب">
-            <select value={normalizeOrderStatus(draft.status)} onChange={(e) => patch({ status: e.target.value })}>
-              {ORDER_STATUS_DEFS.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
-            </select>
-          </Field>
-          <Field label="وضع الإدخال">
-            <select value={draft.entryMode} onChange={(e) => patch({ entryMode: e.target.value })}>
-              <option value="normal">طلب زجاج عادي</option>
-              <option value="drawings">طلب زجاج برسم</option>
-            </select>
-          </Field>
-          <Field label="العميل" fieldKey="customer" invalid={validationKeys.has("order:customerId")}><Combo value={draft.customerName} options={customers.map((c) => c.name)} aria-invalid={validationKeys.has("order:customerId")} onChange={(customerName) => selectedPartyPatch(customers, customerName, "customerName", "customerId")} /></Field>
-          <Field label="المورد" fieldKey="supplier" invalid={validationKeys.has("order:supplierId")}><Combo value={draft.supplierName} options={suppliers.map((s) => s.name)} aria-invalid={validationKeys.has("order:supplierId")} onChange={(supplierName) => selectedPartyPatch(suppliers, supplierName, "supplierName", "supplierId")} /></Field>
-          <Field label="المشروع"><Combo value={draft.project} options={projectOptions} onChange={(project) => patch({ project })} /></Field>
-        </div>
-      </section>}
-      <section className={tableFullScreen || drawingFocusIndex >= 0 ? "panel table-panel fullscreen-table" : "panel table-panel"}>
-        <div className="panel-head entry-table-toolbar">
-          <div>
-            <h2>جدول الادخال</h2>
-            {drawingFocusIndex < 0 && <p>إعدادات الوحدة والاتجاه تطبق على البيانات الملصقة فقط.</p>}
-          </div>
-          <div className="actions">
-            {drawingFocusIndex < 0 && (
-              <div className="entry-paste-controls" aria-label="إعدادات لصق جدول الإدخال">
-                <label title="تحدد هذه الوحدة طريقة تفسير القياسات المنسوخة عند اللصق فقط.">
-                  <span>وحدة القياسات:</span>
-                  <select
-                    value={pastePreferences.measurementUnit}
-                    onChange={(event) => setPastePreferences((current) => normalizePastePreferences({ ...current, measurementUnit: event.target.value }))}
-                    aria-label="وحدة القياسات الملصقة"
-                  >
-                    {PASTE_MEASUREMENT_UNIT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
-                <label title="يحدد اتجاه أعمدة المصدر عند اللصق فقط، ولا يعكس ترتيب الصفوف.">
-                  <span>اتجاه المصدر:</span>
-                  <select
-                    value={pastePreferences.sourceDirection}
-                    onChange={(event) => setPastePreferences((current) => normalizePastePreferences({ ...current, sourceDirection: event.target.value }))}
-                    aria-label="اتجاه مصدر النسخ"
-                  >
-                    {PASTE_SOURCE_DIRECTION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                </label>
+        ) : (
+          <>
+            <header className="entry-commandbar">
+              <h2>جدول الإدخال</h2>
+              <div className="entry-primary-actions">
+                <button type="button" ref={addRowButtonRef} data-focus-fallback="entry-add-row" onClick={addRow}><Plus size={18} />إضافة بند</button>
+                <button type="button" className="icon-button" title="لصق القياسات" aria-label="لصق القياسات" onClick={pasteMeasurementsFromClipboard}><ClipboardList size={18} /></button>
+                <button type="button" className="icon-button" ref={fullscreenButtonRef} aria-pressed={tableFullScreen} aria-label="ملء الشاشة" title={tableFullScreen ? "إنهاء ملء الشاشة" : "ملء الشاشة"} onClick={toggleTableFullScreen}>
+                  {tableFullScreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                </button>
+                <button type="button" className="primary entry-save-button" onClick={handleSave} disabled={saving} aria-busy={saving} aria-label={saving ? "جار الحفظ" : "حفظ"}><Save size={18} />حفظ</button>
+              </div>
+            </header>
+            <div className="entry-disclosures">
+              <WorkspaceDisclosure title="بيانات الطلب" icon={ClipboardList} className="entry-order-details" detailsRef={orderDetailsRef} group="entry-tools" aside={<>
+                <bdi className="entry-order-number" dir="ltr">{displayOrderNo(draft.orderNo)}</bdi>
+                <span className={`entry-ready-count${orderReadiness.ready ? " complete" : ""}${orderValidationCount ? " invalid" : ""}`} aria-live="polite" title={orderReadiness.ready ? "الطلب جاهز للحفظ" : "البيانات المكتملة"}>
+                  {orderReadiness.ready && <CheckCircle2 size={14} />}<bdi>{orderReadiness.completeCount}/{orderReadiness.items.length}</bdi>
+                </span>
+              </>}>
+                <div className="form-grid entry-details-fields">
+                  <Field label="العميل" fieldKey="customer" invalid={validationKeys.has("order:customerId")}><Combo value={draft.customerName} options={customers.map((c) => c.name)} aria-invalid={validationKeys.has("order:customerId")} onChange={(customerName) => selectedPartyPatch(customers, customerName, "customerName", "customerId")} /></Field>
+                  <Field label="المورد" fieldKey="supplier" invalid={validationKeys.has("order:supplierId")}><Combo value={draft.supplierName} options={suppliers.map((s) => s.name)} aria-invalid={validationKeys.has("order:supplierId")} onChange={(supplierName) => selectedPartyPatch(suppliers, supplierName, "supplierName", "supplierId")} /></Field>
+                  <Field label="المشروع"><Combo value={draft.project} options={projectOptions} onChange={(project) => patch({ project })} /></Field>
+                  <Field label="التاريخ" fieldKey="date" invalid={validationKeys.has("order:date")}><input type="date" dir="ltr" value={draft.date} aria-invalid={validationKeys.has("order:date")} onChange={(e) => patch({ date: e.target.value })} /></Field>
+                  <Field label="حالة الطلب">
+                    <select value={normalizeOrderStatus(draft.status)} onChange={(e) => patch({ status: e.target.value })}>
+                      {ORDER_STATUS_DEFS.map((status) => <option key={status.value} value={status.value}>{status.label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="وضع الإدخال">
+                    <select value={draft.entryMode} onChange={(e) => patch({ entryMode: e.target.value })}>
+                      <option value="normal">طلب زجاج عادي</option>
+                      <option value="drawings">طلب زجاج برسم</option>
+                    </select>
+                  </Field>
+                </div>
+                <div className="entry-readiness-list" aria-label="استكمال البيانات" aria-live="polite">
+                  {orderReadiness.items.map((item) => (
+                    <span className={`order-readiness-item ${item.complete ? "complete" : "incomplete"}`} key={item.id}>
+                      {item.complete ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+                      {item.label}
+                    </span>
+                  ))}
+                </div>
+                {canViewCosts && <SupplierCostOverrideControl order={draft} totals={totals} onChange={(supplierLumpSumCost) => patch({ supplierLumpSumCost })} />}
+              </WorkspaceDisclosure>
+              <WorkspaceDisclosure title="خيارات الجدول" icon={SlidersHorizontal} className="entry-table-options" detailsRef={tableOptionsRef} group="entry-tools">
+                <div className="entry-paste-controls" aria-label="إعدادات لصق جدول الإدخال">
+                  <Field label="وحدة القياسات الملصقة">
+                    <select
+                      value={pastePreferences.measurementUnit}
+                      onChange={(event) => setPastePreferences((current) => normalizePastePreferences({ ...current, measurementUnit: event.target.value }))}
+                    >
+                      {PASTE_MEASUREMENT_UNIT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="اتجاه مصدر النسخ">
+                    <select
+                      value={pastePreferences.sourceDirection}
+                      onChange={(event) => setPastePreferences((current) => normalizePastePreferences({ ...current, sourceDirection: event.target.value }))}
+                    >
+                      {PASTE_SOURCE_DIRECTION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                  </Field>
+                </div>
+                <div className="entry-secondary-actions">
+                  <button type="button" className="icon-button" title={`تراجع · Ctrl+Z${historyStatus.canUndo ? `: ${historyStatus.undoLabel}` : ""}`} disabled={!historyStatus.canUndo} onClick={onUndo}><Undo2 size={17} /></button>
+                  <button type="button" className="icon-button" title={`إعادة · Ctrl+Y${historyStatus.canRedo ? `: ${historyStatus.redoLabel}` : ""}`} disabled={!historyStatus.canRedo} onClick={onRedo}><Redo2 size={17} /></button>
+                  <button type="button" onClick={handlePreview} disabled={saving}><Eye size={17} />معاينة</button>
+                  <button type="button" onClick={handleExportPdf} disabled={saving}><FileDown size={17} />PDF</button>
+                  <button type="button" onClick={handleExportExcel} disabled={saving}><Download size={17} />Excel</button>
+                  <button type="button" className="danger" onClick={onCancel} disabled={saving}><XCircle size={17} />{draft.id ? "إلغاء التعديل" : "مسح الإدخال"}</button>
+                </div>
+              </WorkspaceDisclosure>
+            </div>
+            {validationErrors.length > 0 && (
+              <div className="order-validation-summary" role="alert" aria-live="polite">
+                <strong>{unresolvedValidationErrors.length ? `بنود يجب استكمالها: ${unresolvedValidationErrors.length}` : "تم استكمال البنود المطلوبة. يمكنك الحفظ الآن."}</strong>
+                <ul>{validationErrors.map((error, index) => {
+                  const resolved = !validationKeys.has(validationErrorKey(error));
+                  return <li key={`${validationErrorKey(error)}-${index}`} className={resolved ? "resolved" : ""}>{resolved ? "✓" : "•"} {error.message}</li>;
+                })}</ul>
               </div>
             )}
-            {drawingFocusIndex < 0 && <button type="button" disabled={!historyStatus.canUndo} title={`تراجع — Ctrl+Z${historyStatus.canUndo ? `: ${historyStatus.undoLabel}` : ""}`} onClick={onUndo}><Undo2 size={18} />تراجع</button>}
-            {drawingFocusIndex < 0 && <button type="button" disabled={!historyStatus.canRedo} title={`إعادة — Ctrl+Y${historyStatus.canRedo ? `: ${historyStatus.redoLabel}` : ""}`} onClick={onRedo}><Redo2 size={18} />إعادة</button>}
-            {drawingFocusIndex < 0 && <button type="button" title="يلصق البيانات باستخدام الوحدة واتجاه المصدر المحددين." onClick={pasteMeasurementsFromClipboard}><ClipboardList size={18} />لصق القياسات</button>}
-            {drawingFocusIndex < 0 && <button type="button" ref={addRowButtonRef} data-focus-fallback="entry-add-row" onClick={addRow}><Plus size={18} />إضافة صف</button>}
-            {drawingFocusIndex >= 0 && <button onClick={closeDrawingFocus}><Minimize2 size={18} />رجوع للجدول</button>}
-            {drawingFocusIndex < 0 && <button onClick={() => setTableFullScreen((value) => !value)}>
-              {tableFullScreen ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-              {tableFullScreen ? "رجوع" : "ملء الشاشة"}
-            </button>}
-          </div>
-        </div>
-        {drawingFocusIndex < 0 && canViewCosts && (
-          <SupplierCostOverrideControl
-            order={draft}
-            totals={totals}
-            onChange={(supplierLumpSumCost) => patch({ supplierLumpSumCost })}
-          />
+          </>
         )}
         {drawingFocusIndex >= 0 ? (
           <div className="drawing-focus-shell">
@@ -8724,9 +8819,9 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
             />
           </div>
         ) : (
-        <div className="table-scroll" ref={tableScrollRef} tabIndex={0} onPaste={handleTablePaste} onCopy={handleTableCopy} onKeyDownCapture={handleTableKeyDown}>
+        <div className="table-scroll" ref={tableScrollRef} tabIndex={0} role="region" aria-label="جدول مقاسات الزجاج" onPaste={handleTablePaste} onCopy={handleTableCopy} onKeyDownCapture={handleTableKeyDown}>
           <div className="smart-table" style={{
-            "--entry-columns": effectiveEntryColumnWidths.map((width) => `${width}px`).join(" "),
+            "--entry-columns": effectiveEntryColumnWidths.map((width, i) => `min(${width}px, var(--entry-${ENTRY_TABLE_COLUMNS[i].key}-limit, ${width}px))`).join(" "),
             "--layer-columns": layerColumnWidths.map((width) => `${width}px`).join(" ")
           }}>
             <div className="table-row table-head">
@@ -8786,8 +8881,8 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
                 onCellFocus={handleCellFocus}
                 onCellPointerDown={handleCellPointerDown}
                 onCellDoubleClick={handleCellDoubleClick}
-                onCellCommitMove={(rowIndex, column) => {
-                  commitEditingCell(makeTableCell(rowIndex, column));
+                onCellCommitMove={(rowIndex, column, { alreadyCommitted = false } = {}) => {
+                  if (!alreadyCommitted) commitEditingCell(makeTableCell(rowIndex, column));
                   moveFromCell(rowIndex, column, 1, 0, false);
                 }}
                 onCopyDownCell={(column) => copyCellValueDown(index, column, { confirm: true })}
@@ -8798,8 +8893,8 @@ function EntryView({ draft, setDraft, customers, suppliers, learnedOptions, smar
           </div>
         </div>
         )}
+        {drawingFocusIndex < 0 && <OrderTotalsPanel totals={totals} />}
       </section>
-      {drawingFocusIndex < 0 && <OrderTotalsPanel totals={totals} floating={tableFullScreen} />}
       {rowContextMenu && (
         <div
           className="entry-row-context-menu"
@@ -8922,10 +9017,9 @@ function SupplierCostOverrideControl({ order, totals, onChange }) {
   );
 }
 
-function OrderTotalsPanel({ totals, floating = false }) {
+function OrderTotalsPanel({ totals }) {
   return (
-    <details className={floating ? "totals-panel floating" : "totals-panel"} open={!floating}>
-      <summary>إجماليات الطلب</summary>
+    <WorkspaceDisclosure title="إجماليات الطلب" className="entry-totals" aside={<bdi>{money(totals.pieces)} قطعة</bdi>}>
       <div className="totals-bar">
         <span>إجمالي القطع <strong>{money(totals.pieces)}</strong></span>
         <span>إجمالي المساحة <strong>{square(totals.area)} م2</strong></span>
@@ -8937,6 +9031,20 @@ function OrderTotalsPanel({ totals, floating = false }) {
           </small>
         </span>
       </div>
+    </WorkspaceDisclosure>
+  );
+}
+
+function WorkspaceDisclosure({ title, icon: Icon, aside, className = "", detailsRef, group, children }) {
+  return (
+    <details className={`workspace-disclosure ${className}`} ref={detailsRef} name={group}>
+      <summary>
+        {Icon && <Icon size={17} className="workspace-disclosure-icon" aria-hidden="true" />}
+        <span className="workspace-disclosure-title">{title}</span>
+        {aside && <span className="workspace-disclosure-meta">{aside}</span>}
+        <ChevronDown size={17} className="workspace-disclosure-chevron" aria-hidden="true" />
+      </summary>
+      <div className="workspace-disclosure-body">{children}</div>
     </details>
   );
 }
@@ -9017,6 +9125,7 @@ function DrawingFocusEditor({ row, index, updateRow, onClose }) {
 function GlassRowEditor({ row, index, rowHeight = 68, supplierName, learnedOptions, smartOptions, priceHistory, drawingEnabled, updateRow, addRow, removeRow, copyFullRow, copyToFollowingRows, hasFollowingRows, invalid = false, selectedRow = false, isCellActive = () => false, isCellSelected = () => false, isCellEditing = () => false, isCellInvalid = () => false, cellValue = (_rowIndex, _column, fallback) => fallback, onCellValueChange = () => {}, onCellBlur = () => {}, onRowSelect = () => {}, onRowContextMenu = () => {}, onCellFocus = () => {}, onCellPointerDown = () => {}, onCellDoubleClick = () => {}, onCellCommitMove = () => {}, onCopyDownCell = () => {}, onRowResize = () => {}, onLearnTableOption = () => {} }) {
   const totals = rowTotals(row);
   const hasLayerSizeDifference = rowHasLayerSizeDifference(row);
+  const description = rowDescription(row);
   const composingCellRef = useRef("");
   const tableCellProps = (column) => {
     const classes = ["table-control"];
@@ -9032,6 +9141,7 @@ function GlassRowEditor({ row, index, rowHeight = 68, supplierName, learnedOptio
       "data-editing": isCellEditing(index, column) ? "true" : "false",
       "aria-invalid": isCellInvalid(index, column) ? "true" : undefined,
       tabIndex: isCellEditing(index, column) ? 0 : -1,
+      readOnly: !isCellEditing(index, column),
       onFocus: (event) => onCellFocus(index, column, event),
       onPointerDown: (event) => onCellPointerDown(index, column, event),
       onDoubleClick: (event) => onCellDoubleClick(index, column, event),
@@ -9135,8 +9245,8 @@ function GlassRowEditor({ row, index, rowHeight = 68, supplierName, learnedOptio
   }
   function commitSuggestionAndMove(column, nextValue) {
     learnColumnValue(column, nextValue);
-    onCellValueChange(index, column, nextValue, { commit: true });
-    window.requestAnimationFrame(() => moveToNextRow(column));
+    onCellValueChange(index, column, nextValue, { commit: true, finishEditing: true });
+    window.requestAnimationFrame(() => onCellCommitMove(index, column, { alreadyCommitted: true }));
   }
   function handleEnter(event) {
     if (event.key !== "Enter") return;
@@ -9162,8 +9272,8 @@ function GlassRowEditor({ row, index, rowHeight = 68, supplierName, learnedOptio
         >
           <span aria-hidden="true">{index + 1}</span>
         </button>
-        <div className="description" dir="auto">{rowDescription(row)}</div>
-        <FillDownCell column="mode" onCopyDown={onCopyDownCell}>
+        <div className="description" dir="auto" title={description}><span>{description}</span></div>
+        <FillDownCell column="mode" onCopyDown={onCopyDownCell} className="entry-mode-cell">
           <select {...tableCellProps("mode")} value={row.glassMode} onChange={(e) => setMode(e.target.value)}>
             <option value="single">Single</option>
             <option value="double">Double</option>
@@ -11373,6 +11483,8 @@ function SuppliersView({
 }) {
   const [viewState, setViewState] = useState(readSupplierViewState);
   const statementPanelRef = useRef(null);
+  const deferredSupplierQuery = useDeferredValue(viewState.query);
+  const deferredOrderQuery = useDeferredValue(viewState.orderQuery);
 
   const allSuppliers = useMemo(() => {
     const names = new Set([
@@ -11414,7 +11526,7 @@ function SuppliersView({
 
   const suppliers = useMemo(() => allSuppliers.map((supplier) => {
     const supplierMatches = matchesQuery(
-      viewState.query,
+      deferredSupplierQuery,
       supplier.name,
       supplier.phone,
       supplier.email,
@@ -11423,7 +11535,7 @@ function SuppliersView({
       supplier.opening_balance
     );
     const visibleOrders = supplier.orders.filter((order) => supplierMatches || matchesQuery(
-      viewState.query,
+      deferredSupplierQuery,
       order.orderNo,
       order.documentId,
       order.customerName,
@@ -11434,7 +11546,7 @@ function SuppliersView({
       ...(order.rows || []).map((row) => row.code)
     ));
     const visiblePayments = supplier.payments.filter((payment) => supplierMatches || matchesQuery(
-      viewState.query,
+      deferredSupplierQuery,
       payment.paid_at,
       payment.amount,
       payment.method,
@@ -11447,18 +11559,18 @@ function SuppliersView({
       payments: visiblePayments,
       matches: supplierMatches || visibleOrders.length > 0 || visiblePayments.length > 0
     };
-  }).filter((supplier) => supplier.matches), [allSuppliers, viewState.query]);
+  }).filter((supplier) => supplier.matches), [allSuppliers, deferredSupplierQuery]);
 
   const statementOrderOptions = useMemo(() => selectedSupplier
     ? filterSupplierOrders({
         supplier: selectedSupplier,
         orders: data.orders || [],
-        query: viewState.orderQuery,
+        query: deferredOrderQuery,
         getOrderCost: supplierStatementOrderCost,
         isPayable: isOrderPayableForSupplier,
         orderKey: supplierStatementOrderKey
       })
-    : [], [selectedSupplier, data.orders, viewState.orderQuery]);
+    : [], [selectedSupplier, data.orders, deferredOrderQuery]);
 
   const statement = useMemo(() => selectedSupplier
     ? buildAppSupplierStatement({
@@ -11690,21 +11802,55 @@ function SuppliersView({
                 <section>
                   <h3>أوامر المورد</h3>
                   {supplier.orders.length === 0 && <p className="hint">لا توجد أوامر لهذا المورد.</p>}
+                  {supplier.orders.length > 0 && (
+                    <div className="supplier-order-summary-heading" aria-hidden="true">
+                      <span>إجراءات</span>
+                      <span>رقم الطلب</span>
+                      <span>التاريخ</span>
+                      <span>رقم الإذن</span>
+                      <span>العميل / المشروع</span>
+                      <span>إجمالي الطلب</span>
+                      <span>حالة الأوردر</span>
+                    </div>
+                  )}
                   {supplier.orders.map((order) => {
                     const totals = orderTotals(order);
+                    const rowTone = supplierOrderRowTone({
+                      status: normalizeOrderStatus(order.status),
+                      totalCost: totals.supplierCost
+                    });
                     return (
-                      <div className="supplier-branch-row supplier-order-row" key={order.id || order.orderNo}>
-                        <span dir="ltr">{orderDocumentId(order)}</span>
-                        <span dir="ltr">{formatStatusDate(order.date)}</span>
-                        <span>{order.project || "بدون مشروع"}</span>
-                        <strong className="supplier-order-cost">
-                          <bdi dir="ltr">{isOrderPayableForSupplier(order) ? money(totals.supplierCost) : "غير مستحق"}</bdi>
-                          {isOrderPayableForSupplier(order) && <small className={totals.supplierCostSource === "lump-sum" ? "supplier-cost-source" : "supplier-cost-source calculated"}>{totals.supplierCostSource === "lump-sum" ? "فاتورة المورد" : "إجمالي بنود الطلب"}</small>}
-                        </strong>
-                        <span className={statusClassName(order.status)}>{statusLabel(order.status)}</span>
+                      <div className={["supplier-branch-row", "supplier-order-row", "supplier-order-row--" + rowTone].join(" ")} key={order.id || order.orderNo}>
                         <div className="supplier-row-actions">
                           {canViewCosts && canEditOrder(order) && <button className="tiny icon-button" type="button" title="تعديل فاتورة المورد" aria-label="تعديل فاتورة المورد" onClick={() => onEditSupplierCost(order)}><BadgeDollarSign size={15} /></button>}
                           {canEditOrder(order) && <button className="tiny icon-button" type="button" title="تعديل الطلب" aria-label="تعديل الطلب" onClick={() => onOpen?.(order)}><Pencil size={15} /></button>}
+                        </div>
+                        <div className="supplier-order-cell supplier-order-number">
+                          <small>رقم الطلب</small>
+                          <strong dir="ltr">{displayOrderNo(order.orderNo)}</strong>
+                        </div>
+                        <div className="supplier-order-cell supplier-order-date">
+                          <small>التاريخ</small>
+                          <span dir="ltr">{formatStatusDate(order.date)}</span>
+                        </div>
+                        <div className="supplier-order-cell supplier-order-permit">
+                          <small>رقم الإذن</small>
+                          <strong dir="ltr">{orderDocumentId(order)}</strong>
+                        </div>
+                        <div className="supplier-order-cell supplier-order-customer-project">
+                          <small>العميل / المشروع</small>
+                          <span>{supplierOrderCustomerProject(order)}</span>
+                        </div>
+                        <div className="supplier-order-cell supplier-order-total">
+                          <small>إجمالي الطلب</small>
+                          <strong className="supplier-order-cost">
+                            <bdi dir="ltr">{isOrderPayableForSupplier(order) ? money(totals.supplierCost) : "غير مستحق"}</bdi>
+                            {isOrderPayableForSupplier(order) && <small className={totals.supplierCostSource === "lump-sum" ? "supplier-cost-source" : "supplier-cost-source calculated"}>{totals.supplierCostSource === "lump-sum" ? "فاتورة المورد" : "إجمالي بنود الطلب"}</small>}
+                          </strong>
+                        </div>
+                        <div className="supplier-order-cell supplier-order-status">
+                          <small>حالة الأوردر</small>
+                          <span className={statusClassName(order.status)}>{statusLabel(order.status)}</span>
                         </div>
                       </div>
                     );
@@ -12659,6 +12805,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
   const supplierNames = useMemo(() => uniqueValues([...data.suppliers.map((supplier) => supplier.name), ...data.orders.map((order) => order.supplierName || "بدون مورد")]), [data]);
   const statusScrollRef = useRef(null);
   const [query, setQuery] = useState(initialUiState.query || "");
+  const deferredQuery = useDeferredValue(query);
   const [selectedSuppliers, setSelectedSuppliers] = useState(Array.isArray(initialUiState.selectedSuppliers) ? initialUiState.selectedSuppliers : []);
   const [selectedStatuses, setSelectedStatuses] = useState(Array.isArray(initialUiState.selectedStatuses) ? initialUiState.selectedStatuses : ["ordered", "fabrication", "ready", "partial"]);
   const [dateFrom, setDateFrom] = useState(initialUiState.dateFrom || "");
@@ -12682,8 +12829,8 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
     return supplierAllowed
       && statusAllowed
       && dateAllowed
-      && matchesQuery(query, order.orderNo, order.documentId, order.supplierName, order.customerName, order.project, order.code, order.notes, statusLabel(status), ...(order.rows || []).flatMap((row) => [row.code, rowDescription(row)]));
-  }), [data.orders, query, selectedSupplierSet, selectedStatusSet, dateFrom, dateTo]);
+      && matchesQuery(deferredQuery, order.orderNo, order.documentId, order.supplierName, order.customerName, order.project, order.code, order.notes, statusLabel(status), ...(order.rows || []).flatMap((row) => [row.code, rowDescription(row)]));
+  }), [data.orders, deferredQuery, selectedSupplierSet, selectedStatusSet, dateFrom, dateTo]);
   const report = useMemo(() => buildOrderStatusReport(visibleOrders, selectedSuppliers, { showCosts: costsVisible }), [visibleOrders, selectedSuppliers, costsVisible]);
   const costSummary = useMemo(() => costsVisible
     ? buildFilteredSupplierCostSubtotals(visibleOrders, {
@@ -12857,31 +13004,29 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
 
   return (
     <div className="stack orders-status-stack">
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>متابعة حالة الطلبات</h2>
-            <p>فلترة الموردين متعددة الاختيار، وتحديث حالة كل طلب من نفس المكان.</p>
-          </div>
-          <div className="actions">
-            <button onClick={() => onPreview(report)}><Eye size={18} />معاينة التقرير</button>
-            <button onClick={() => exportOrderStatusPdf(report, currentUser, logoSrc)}><FileDown size={18} />PDF</button>
-            <button onClick={() => exportOrderStatusExcel(report, currentUser)}><FileSpreadsheet size={18} />Excel</button>
-          </div>
-        </div>
-        <div className="status-filters">
+      <section className="status-workspace-tools" aria-label="بحث وتقارير حالة الطلبات">
+        <div className="status-workspace-commandbar">
           <SearchBox value={query} onChange={setQuery} placeholder="بحث بالمورد / العميل / رقم الطلب / رقم الإذن" />
-          <MultiChoice label="الموردين" options={supplierNames.length ? supplierNames : ["بدون مورد"]} selected={selectedSuppliers} onChange={setSelectedSuppliers} allLabel="كل الموردين" />
-          <MultiChoice label="الحالات" options={ORDER_STATUS_DEFS.map((status) => status.value)} optionLabel={statusLabel} selected={selectedStatuses} onChange={setSelectedStatuses} allLabel="كل الحالات" />
-          <label className="status-date-filter">من<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-          <label className="status-date-filter">إلى<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-          {canViewCosts && (
-            <label className="status-cost-toggle" title="يؤثر على العرض والتقارير الحالية فقط ولا يغيّر بيانات الطلب">
-              <input type="checkbox" checked={showCosts} onChange={(event) => setShowCosts(event.target.checked)} />
-              إظهار التكلفة
-            </label>
-          )}
+          <div className="status-workspace-actions">
+            <button type="button" title="معاينة التقرير" onClick={() => onPreview(report)}><Eye size={17} /><span>معاينة</span></button>
+            <button type="button" title="حفظ التقرير PDF" onClick={() => exportOrderStatusPdf(report, currentUser, logoSrc)}><FileDown size={17} /><span>PDF</span></button>
+            <button type="button" title="حفظ التقرير Excel" onClick={() => exportOrderStatusExcel(report, currentUser)}><FileSpreadsheet size={17} /><span>Excel</span></button>
+          </div>
         </div>
+        <WorkspaceDisclosure title="تصفية الطلبات" icon={SlidersHorizontal} className="status-workspace-filters" aside={<bdi>{visibleOrders.length} طلب</bdi>}>
+          <div className="status-filters">
+            <MultiChoice label="الموردين" options={supplierNames.length ? supplierNames : ["بدون مورد"]} selected={selectedSuppliers} onChange={setSelectedSuppliers} allLabel="كل الموردين" />
+            <MultiChoice label="الحالات" options={ORDER_STATUS_DEFS.map((status) => status.value)} optionLabel={statusLabel} selected={selectedStatuses} onChange={setSelectedStatuses} allLabel="كل الحالات" />
+            <label className="status-date-filter">من<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+            <label className="status-date-filter">إلى<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+            {canViewCosts && (
+              <label className="status-cost-toggle" title="يؤثر على العرض والتقارير الحالية فقط ولا يغيّر بيانات الطلب">
+                <input type="checkbox" checked={showCosts} onChange={(event) => setShowCosts(event.target.checked)} />
+                إظهار التكلفة
+              </label>
+            )}
+          </div>
+        </WorkspaceDisclosure>
       </section>
 
       <section className="panel status-table-panel">
@@ -13469,61 +13614,76 @@ function OrderStatusReport({ report, currentUser, logoSrc }) {
   );
 }
 
-function SupplierStatementOrderBlock({ order, showRunningBalance = false }) {
+function SupplierStatementOrderSummaryHeader() {
   return (
-    <section className="supplier-statement-order-block">
-      <div className="supplier-statement-order-title">
-        <div>
-          <strong>الطلب <bdi dir="ltr">{displayOrderNo(order.orderNo)}</bdi></strong>
-          <span>إذن <bdi dir="ltr">{order.documentId || orderDocumentId(order.order)}</bdi></span>
-        </div>
-        {showRunningBalance && <div><span>الرصيد بعد الطلب: <strong>{money(order.balanceAfter)}</strong></span></div>}
-      </div>
-      <div className="report-table supplier-statement-order-table">
-        <div className="report-row supplier-statement-order-summary-row head">
-          <span>رقم الطلب</span>
-          <span>التاريخ</span>
-          <span>رقم الإذن</span>
-          <span>العميل / المشروع</span>
-          <span>الحالة</span>
-          <span>إجمالي الطلب</span>
-        </div>
-        <div className="report-row supplier-statement-order-summary-row">
-          <span className="keep-line" dir="ltr">{displayOrderNo(order.orderNo)}</span>
-          <span className="keep-line" dir="ltr">{formatStatusDate(order.date)}</span>
-          <span className="keep-line" dir="ltr">{order.documentId || orderDocumentId(order.order)}</span>
-          <span>{[order.customerName, order.project].filter(Boolean).join(" / ") || "بدون عميل / مشروع"}</span>
-          <span>{statusLabel(order.status)}</span>
-          <span className="keep-line">{money(order.cost)}</span>
-        </div>
-        <div className="report-row supplier-statement-detail-row head">
-          <span>البيان</span>
-          <span>الكود</span>
-          <span>العدد</span>
-          <span>المساحة م2</span>
-          <span>تكلفة البند</span>
-        </div>
-        {order.rows.map((row) => (
-          <div className="report-row supplier-statement-detail-row" key={row.id}>
-            <span className="report-description"><ArabicMixedText value={row.description} /></span>
-            <span className="keep-line" dir="ltr">{row.code || "-"}</span>
-            <span className="keep-line">{money(row.quantity)}</span>
-            <span className="keep-line">{square(row.area)}</span>
-            <span className="keep-line">{money(row.cost)}</span>
-          </div>
-        ))}
-        {!order.rows.length && (
-          <div className="report-row supplier-statement-detail-row">
-            <span className="supplier-statement-empty">لا توجد تفاصيل بنود محفوظة لهذا الطلب.</span>
-          </div>
-        )}
-        <div className="report-row supplier-statement-detail-row subtotal">
-          <span className="subtotal-label">إجمالي الطلب</span>
-          <span className="keep-line">{money(order.cost)}</span>
-        </div>
-      </div>
-    </section>
+    <div className="report-row supplier-statement-order-summary-row head">
+      <span>رقم الطلب</span>
+      <span>التاريخ</span>
+      <span>رقم الإذن</span>
+      <span>العميل / المشروع</span>
+      <span>إجمالي الطلب</span>
+      <span>حالة الأوردر</span>
+    </div>
   );
+}
+
+function SupplierStatementOrderBlock({ order, showRunningBalance = false }) {
+  const tone = supplierOrderRowTone({ status: order.status, totalCost: order.cost });
+  return (
+    <article className={`supplier-statement-order-block supplier-statement-order-block--${tone}`}>
+      <div className="report-row supplier-statement-order-summary-row">
+        <span className="keep-line" dir="ltr">{displayOrderNo(order.orderNo)}</span>
+        <span className="keep-line" dir="ltr">{formatStatusDate(order.date)}</span>
+        <span className="keep-line" dir="ltr">{order.documentId || orderDocumentId(order.order)}</span>
+        <span>{supplierOrderCustomerProject(order)}</span>
+        <span className="keep-line">{money(order.cost)}</span>
+        <span className="supplier-statement-order-status">{statusLabel(order.status)}</span>
+      </div>
+      {showRunningBalance && (
+        <div className="supplier-statement-running-balance">
+          الرصيد بعد الحركة: <strong className="keep-line">{money(order.balanceAfter)}</strong>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function SupplierStatementPaymentBlock({ entry }) {
+  return (
+    <div className="report-table supplier-statement-payment-table">
+      <div className="report-row supplier-statement-payment-row head">
+        <span>التاريخ</span>
+        <span>بيان الدفعة</span>
+        <span>المرجع</span>
+        <span>المدفوع</span>
+        <span>الرصيد بعد الدفعة</span>
+      </div>
+      <div className="report-row supplier-statement-payment-row">
+        <span className="keep-line" dir="ltr">{formatStatusDate(entry.date)}</span>
+        <span>{[entry.method, entry.notes].filter(Boolean).join(" — ") || "دفعة مورد"}</span>
+        <span className="keep-line" dir="ltr">{entry.reference || "—"}</span>
+        <span className="keep-line">{money(entry.amount)}</span>
+        <span className="keep-line">{money(entry.balanceAfter)}</span>
+      </div>
+    </div>
+  );
+}
+
+function SupplierStatementGroupEntries({ entries = [] }) {
+  let orderHeaderShown = false;
+  return entries.map((entry) => {
+    if (entry.type !== "order") {
+      return <SupplierStatementPaymentBlock key={`payment-${entry.id}`} entry={entry} />;
+    }
+    const showOrderHeader = !orderHeaderShown;
+    orderHeaderShown = true;
+    return (
+      <React.Fragment key={`order-${entry.id}`}>
+        {showOrderHeader && <SupplierStatementOrderSummaryHeader />}
+        <SupplierStatementOrderBlock order={entry} showRunningBalance />
+      </React.Fragment>
+    );
+  });
 }
 
 function SupplierReport({ statement, currentUser, logoSrc }) {
@@ -13572,30 +13732,7 @@ function SupplierReport({ statement, currentUser, logoSrc }) {
                   <span>دفعات: {money(group.paymentTotal)}</span>
                   <span>الرصيد: {money(group.closingBalance)}</span>
                 </div>
-                {group.entries.map((entry) => entry.type === "order" ? (
-                  <SupplierStatementOrderBlock
-                    key={`order-${entry.id}`}
-                    order={entry}
-                    showRunningBalance
-                  />
-                ) : (
-                  <div className="report-table supplier-statement-payment-table" key={`payment-${entry.id}`}>
-                    <div className="report-row supplier-statement-payment-row head">
-                      <span>التاريخ</span>
-                      <span>بيان الدفعة</span>
-                      <span>المرجع</span>
-                      <span>المدفوع</span>
-                      <span>الرصيد بعد الدفعة</span>
-                    </div>
-                    <div className="report-row supplier-statement-payment-row">
-                      <span className="keep-line" dir="ltr">{formatStatusDate(entry.date)}</span>
-                      <span>{[entry.method, entry.notes].filter(Boolean).join(" — ") || "دفعة مورد"}</span>
-                      <span className="keep-line" dir="ltr">{entry.reference || "—"}</span>
-                      <span className="keep-line">{money(entry.amount)}</span>
-                      <span className="keep-line">{money(entry.balanceAfter)}</span>
-                    </div>
-                  </div>
-                ))}
+                <SupplierStatementGroupEntries entries={group.entries} />
               </section>
             ))}
             {!statement.groups.length && <p className="supplier-statement-empty">لا توجد طلبات أو دفعات خلال الفترة المحددة.</p>}
@@ -13617,6 +13754,7 @@ function SupplierReport({ statement, currentUser, logoSrc }) {
       ) : (
         <>
           <div className="supplier-statement-groups selected-orders-statement">
+            {!!statement.orders.length && <SupplierStatementOrderSummaryHeader />}
             {statement.orders.map((order) => (
               <SupplierStatementOrderBlock
                 key={`selected-${order.id}`}
@@ -14872,26 +15010,47 @@ function SupplierSubfolderPicker({ suppliers = [], selectedIds = [], selectedNam
 function Combo({ value, options, onChange, className = "", onSuggestionCommit, editing = true, ...inputProps }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [filtering, setFiltering] = useState(false);
   const [placement, setPlacement] = useState("down");
   const wrapRef = useRef(null);
   const inputRef = useRef(null);
   const optionRefs = useRef([]);
-  const openTimerRef = useRef(null);
+  const keyboardNavigationRef = useRef(false);
+  const touchOptionRef = useRef(null);
+  const listboxId = useId();
   const inputClass = [inputProps.className, className].filter(Boolean).join(" ");
+  const comboClass = ["combo", inputProps["data-col"] ? "combo-cell" : "", open ? `open ${placement}` : ""].filter(Boolean).join(" ");
   const cleanOptions = useMemo(() => uniqueValues(options), [options]);
-  const query = cleanName(value).toLocaleLowerCase();
+  const valueKey = cleanName(value).toLocaleLowerCase();
+  const query = filtering ? valueKey : "";
+  const menuOptions = useMemo(() => {
+    const firstOptions = cleanOptions.slice(0, 90);
+    if (!valueKey || firstOptions.some((option) => option.toLocaleLowerCase() === valueKey)) return firstOptions;
+    const matchingOption = cleanOptions.find((option) => option.toLocaleLowerCase() === valueKey);
+    return matchingOption ? [...firstOptions.slice(0, 89), matchingOption] : firstOptions;
+  }, [cleanOptions, valueKey]);
   const visibleOptions = useMemo(() => {
-    const filtered = query
-      ? cleanOptions.filter((option) => cleanName(option).toLocaleLowerCase().includes(query))
-      : cleanOptions;
-    return filtered.slice(0, 90);
-  }, [cleanOptions, query]);
+    if (!query) return menuOptions;
+    return cleanOptions.filter((option) => option.toLocaleLowerCase().includes(query)).slice(0, 90);
+  }, [cleanOptions, menuOptions, query]);
+  const activeOptionId = open && visibleOptions[activeIndex] !== undefined
+    ? listboxId + "-option-" + activeIndex
+    : undefined;
+  function clampActiveIndex(index) {
+    return visibleOptions.length ? Math.max(0, Math.min(visibleOptions.length - 1, index)) : 0;
+  }
+  function openMenu(fromEnd = false) {
+    keyboardNavigationRef.current = false;
+    const selectedIndex = menuOptions.findIndex((option) => option.toLocaleLowerCase() === valueKey);
+    setFiltering(false);
+    setOpen(true);
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : fromEnd ? Math.max(0, menuOptions.length - 1) : 0);
+  }
   useEffect(() => {
     function close(event) {
       if (!wrapRef.current?.contains(event.target)) setOpen(false);
     }
     function cancelTransientInteraction() {
-      window.clearTimeout(openTimerRef.current);
       setOpen(false);
     }
     document.addEventListener("pointerdown", close);
@@ -14902,24 +15061,23 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
     };
   }, []);
   useEffect(() => {
-    setActiveIndex(0);
-  }, [query, cleanOptions]);
+    setActiveIndex((current) => clampActiveIndex(current));
+  }, [visibleOptions.length]);
   useEffect(() => {
     if (!open) return;
     const active = optionRefs.current[activeIndex];
-    active?.scrollIntoView?.({ block: "nearest" });
+    active?.scrollIntoView?.({ block: "nearest", inline: "nearest", container: "nearest" });
   }, [activeIndex, open]);
   useEffect(() => {
     const node = wrapRef.current;
     if (!node) return undefined;
     function forceOpenCombo() {
-      window.clearTimeout(openTimerRef.current);
-      setOpen(true);
+      openMenu();
       window.requestAnimationFrame(() => inputRef.current?.focus?.());
     }
     node.addEventListener("glass-orders-open-combo", forceOpenCombo);
     return () => node.removeEventListener("glass-orders-open-combo", forceOpenCombo);
-  }, []);
+  }, [menuOptions, valueKey]);
   useEffect(() => {
     if (!open) return undefined;
     function updatePlacement() {
@@ -14936,22 +15094,8 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
       window.removeEventListener("scroll", updatePlacement, true);
     };
   }, [open]);
-  useEffect(() => () => window.clearTimeout(openTimerRef.current), []);
-  function openWithNavigationDelay(event) {
+  function handleFocus(event) {
     inputProps.onFocus?.(event);
-    if (!editing) return;
-    window.clearTimeout(openTimerRef.current);
-    if (Date.now() < Number(window.__glassSuppressAutocompleteUntil || 0)) {
-      setOpen(false);
-      return;
-    }
-    const lastNavAt = Number(window.__glassSmartTableNavAt || 0);
-    const delay = Date.now() - lastNavAt < 220 ? 3000 : 0;
-    if (!delay) {
-      setOpen(true);
-      return;
-    }
-    openTimerRef.current = window.setTimeout(() => setOpen(true), delay);
   }
   function commit(nextValue, options = {}) {
     const shouldMoveAfterCommit = !!options.moveAfterCommit;
@@ -14962,22 +15106,18 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
         inputRef.current.setSelectionRange(length, length);
       }
     }
-    window.clearTimeout(openTimerRef.current);
-    flushSync(() => setOpen(false));
     if (shouldMoveAfterCommit && onSuggestionCommit) {
-      onSuggestionCommit(nextValue, { commit: true });
+      flushSync(() => {
+        setOpen(false);
+        onSuggestionCommit(nextValue, { commit: true });
+      });
       return;
     }
+    flushSync(() => setOpen(false));
     onChange(nextValue, { commit: true, source: "suggestion" });
-    window.setTimeout(() => {
-      inputRef.current?.focus?.();
-      if (typeof inputRef.current?.setSelectionRange === "function") {
-        const length = String(nextValue || "").length;
-        inputRef.current.setSelectionRange(length, length);
-      }
-    }, 0);
   }
   function handleKeyDown(event) {
+    if (event.isComposing || event.nativeEvent?.isComposing) return;
     if (!editing) {
       inputProps.onKeyDown?.(event);
       return;
@@ -14985,24 +15125,51 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
     if (event.key === "Escape") {
       if (open) {
         preventCancelableDefault(event);
+        event.stopPropagation();
         setOpen(false);
       }
       return;
     }
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       preventCancelableDefault(event);
-      setOpen(true);
-      setActiveIndex((current) => visibleOptions.length ? Math.min(visibleOptions.length - 1, current + 1) : 0);
+      event.stopPropagation();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      if (open) setActiveIndex((current) => clampActiveIndex(current + step));
+      else openMenu(step < 0);
+      keyboardNavigationRef.current = true;
       return;
     }
-    if (event.key === "ArrowUp") {
+    if (open && event.key === "Home") {
       preventCancelableDefault(event);
-      setOpen(true);
-      setActiveIndex((current) => Math.max(0, current - 1));
+      event.stopPropagation();
+      keyboardNavigationRef.current = true;
+      setActiveIndex(0);
+      return;
+    }
+    if (open && event.key === "End") {
+      preventCancelableDefault(event);
+      event.stopPropagation();
+      keyboardNavigationRef.current = true;
+      setActiveIndex(Math.max(0, visibleOptions.length - 1));
+      return;
+    }
+    if (open && event.key === "PageDown") {
+      preventCancelableDefault(event);
+      event.stopPropagation();
+      keyboardNavigationRef.current = true;
+      setActiveIndex((current) => clampActiveIndex(current + 8));
+      return;
+    }
+    if (open && event.key === "PageUp") {
+      preventCancelableDefault(event);
+      event.stopPropagation();
+      keyboardNavigationRef.current = true;
+      setActiveIndex((current) => clampActiveIndex(current - 8));
       return;
     }
     if (event.key === "Enter" && open && visibleOptions[activeIndex]) {
       preventCancelableDefault(event);
+      event.stopPropagation();
       event.__glassComboCommitted = true;
       if (event.nativeEvent) event.nativeEvent.__glassComboCommitted = true;
       commit(visibleOptions[activeIndex], { moveAfterCommit: true });
@@ -15011,18 +15178,22 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
     inputProps.onKeyDown?.(event);
   }
   return (
-    <div className={open ? `combo open ${placement}` : "combo"} ref={wrapRef}>
+    <div className={comboClass} ref={wrapRef}>
       <input
         {...inputProps}
         ref={inputRef}
         className={inputClass}
         value={value || ""}
-        onChange={(e) => {
-          window.clearTimeout(openTimerRef.current);
-        onChange(e.target.value);
-          if (editing) setOpen(true);
+        onChange={(event) => {
+          onChange(event.target.value);
+          if (editing) {
+            keyboardNavigationRef.current = true;
+            setFiltering(true);
+            setOpen(true);
+            setActiveIndex(0);
+          }
         }}
-        onFocus={openWithNavigationDelay}
+        onFocus={handleFocus}
         onBlur={(event) => {
           inputProps.onBlur?.(event);
           window.setTimeout(() => {
@@ -15033,8 +15204,12 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
         dir={inputProps.dir || "auto"}
         readOnly={inputProps.readOnly || !editing}
         autoComplete="off"
+        role="combobox"
         aria-expanded={open}
         aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={activeOptionId}
       />
       <button
         type="button"
@@ -15047,45 +15222,54 @@ function Combo({ value, options, onChange, className = "", onSuggestionCommit, e
             inputProps.onPointerDown?.(event);
             return;
           }
-          window.clearTimeout(openTimerRef.current);
-          setOpen((current) => !current);
+          if (open) setOpen(false);
+          else openMenu();
           window.requestAnimationFrame(() => inputRef.current?.focus?.());
         }}
         onClick={(event) => {
           event.stopPropagation();
         }}
         aria-label="فتح القائمة"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
       >
         ▾
       </button>
       {open && (
-        <div className="combo-menu" role="listbox">
-          {visibleOptions.length === 0 && (
-            <button
-              type="button"
-              className="combo-option muted"
-              onPointerDown={(event) => {
-                preventCancelableDefault(event);
-                event.stopPropagation();
-              }}
-              onClick={(event) => event.stopPropagation()}
-            >
-              لا توجد قيم مطابقة
-            </button>
-          )}
+        <div id={listboxId} className="combo-menu" role="listbox">
+          {visibleOptions.length === 0 && <div className="combo-option muted" role="status">لا توجد قيم مطابقة</div>}
           {visibleOptions.map((option, optionIndex) => (
             <button
+              id={listboxId + "-option-" + optionIndex}
               key={option}
               type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={optionIndex === activeIndex}
               ref={(node) => { optionRefs.current[optionIndex] = node; }}
               className={optionIndex === activeIndex ? "combo-option active" : "combo-option"}
-              onMouseEnter={() => setActiveIndex(optionIndex)}
+              onMouseMove={() => { if (!keyboardNavigationRef.current) setActiveIndex(optionIndex); }}
               onPointerDown={(event) => {
-                preventCancelableDefault(event);
+                event.stopPropagation();
+                if (event.pointerType === "touch") touchOptionRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+              }}
+              onPointerMove={(event) => {
+                const start = touchOptionRef.current;
+                if (start?.id === event.pointerId && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 8) touchOptionRef.current = null;
+              }}
+              onPointerCancel={() => { touchOptionRef.current = null; }}
+              onPointerUp={(event) => {
+                const start = touchOptionRef.current;
+                if (event.pointerType !== "touch" || start?.id !== event.pointerId) return;
+                touchOptionRef.current = null;
                 event.stopPropagation();
                 commit(option, { moveAfterCommit: false });
               }}
-              onClick={(event) => event.stopPropagation()}
+              onMouseDown={preventCancelableDefault}
+              onClick={(event) => {
+                event.stopPropagation();
+                commit(option, { moveAfterCommit: false });
+              }}
             >
               {option}
             </button>
@@ -15564,46 +15748,58 @@ function reportPrintCss() {
     }
     .supplier-statement-group-title span { white-space: nowrap; }
     .supplier-statement-order-block {
+      --supplier-statement-tone: #84703d;
       min-width: 0;
-      break-inside: auto;
-      page-break-inside: auto;
-    }
-    .supplier-statement-order-title {
-      margin-bottom: 5px;
-      padding: 7px 9px;
       border: 1px solid var(--report-border);
+      border-left: 4px solid var(--supplier-statement-tone);
       border-radius: 6px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px 12px;
+      overflow: hidden;
       background: var(--report-row-background);
       color: var(--report-text);
-      font-weight: 700;
       break-inside: avoid;
       page-break-inside: avoid;
     }
-    .supplier-statement-order-title > div {
-      min-width: 0;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
+    .supplier-statement-order-block--delivered {
+      --supplier-statement-tone: #168057;
+    }
+    .supplier-statement-order-block--ordered {
+      --supplier-statement-tone: #c46b1f;
+    }
+    .supplier-statement-order-block--zero-cost {
+      --supplier-statement-tone: #bd3940;
+    }
+    .supplier-statement-order-block--in-progress {
+      --supplier-statement-tone: #536a7b;
     }
     .supplier-statement-order-summary-row {
-      grid-template-columns: 112px 104px 112px minmax(180px, 1.5fr) 112px 110px;
+      grid-template-columns: 112px 104px 112px minmax(180px, 1.5fr) 124px 128px;
     }
-    .supplier-statement-detail-row {
-      grid-template-columns: minmax(260px, 2fr) 135px 80px 100px 112px;
+    .supplier-statement-order-summary-row:not(.head) {
+      min-height: 48px;
     }
-    .supplier-statement-detail-row.subtotal .subtotal-label {
-      grid-column: 1 / 5;
-      justify-content: center;
+    .supplier-statement-order-summary-row:not(.head) > span {
+      min-width: 0;
+      overflow-wrap: break-word;
+      word-break: normal;
+      font-weight: 700;
     }
-    .supplier-statement-detail-row .supplier-statement-empty {
-      grid-column: 1 / -1;
-      justify-content: center;
+    .supplier-statement-order-status {
+      color: var(--supplier-statement-tone);
+      font-weight: 900 !important;
+    }
+    .supplier-statement-running-balance {
+      display: flex;
+      justify-content: flex-start;
+      gap: 6px;
+      padding: 6px 10px;
+      border-top: 1px solid var(--report-border);
+      background: var(--report-total-background);
+      color: var(--report-muted-text);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .supplier-statement-running-balance strong {
+      color: var(--report-text);
     }
     .supplier-statement-payment-row {
       grid-template-columns: 112px minmax(230px, 1.5fr) 135px 110px 126px;
@@ -15630,10 +15826,6 @@ function reportPrintCss() {
       color: var(--report-muted-text);
       text-align: center;
       font-weight: 700;
-    }
-    .selected-orders-statement .supplier-statement-order-block {
-      border-inline-start: 3px solid var(--report-accent);
-      padding-inline-start: 8px;
     }
     .report button,
     .report-order-edit,
@@ -17343,30 +17535,22 @@ async function exportSupplierExcel(statement) {
     if (statement.mode === RANGE_STATEMENT_MODE) {
       columns = [
         "التاريخ",
-        "النوع",
         "رقم الطلب",
         "رقم الإذن",
         "العميل / المشروع",
-        "البيان",
-        "المرجع / الكود",
-        "العدد",
-        "المساحة م2",
-        "تكلفة البند",
+        "إجمالي الطلب",
+        "حالة الأوردر",
         "مدين",
         "دائن",
         "الرصيد"
       ];
       rows = [[
         statement.fromDate || "",
-        "رصيد مرحل",
+        "",
         "",
         "",
         "",
         statement.openingRow.label,
-        "",
-        "",
-        "",
-        "",
         statement.openingRow.debit || "",
         statement.openingRow.credit || "",
         statement.openingRow.balance
@@ -17375,48 +17559,23 @@ async function exportSupplierExcel(statement) {
         if (transaction.type === "order") {
           rows.push([
             transaction.date,
-            "طلب مورد",
             displayOrderNo(transaction.orderNo),
             transaction.documentId || orderDocumentId(transaction.order),
-            [transaction.customerName, transaction.project].filter(Boolean).join(" / "),
+            supplierOrderCustomerProject(transaction),
+            transaction.cost,
             statusLabel(transaction.status),
-            "",
-            "",
-            "",
-            "",
             transaction.cost,
             "",
             transaction.balanceAfter
           ]);
-          for (const row of transaction.rows) {
-            rows.push([
-              "",
-              "تفصيل طلب",
-              "",
-              "",
-              "",
-              row.description,
-              row.code,
-              row.quantity,
-              Number(numberValue(row.area).toFixed(3)),
-              row.cost,
-              "",
-              "",
-              ""
-            ]);
-          }
         } else {
           rows.push([
             transaction.date,
-            "دفعة",
             "",
             "",
             "",
-            [transaction.method, transaction.notes].filter(Boolean).join(" — ") || "دفعة مورد",
-            transaction.reference,
             "",
-            "",
-            "",
+            `دفعة مورد: ${[transaction.method, transaction.notes].filter(Boolean).join(" — ") || "غير محددة"}`,
             "",
             transaction.amount,
             transaction.balanceAfter
@@ -17427,65 +17586,36 @@ async function exportSupplierExcel(statement) {
         "",
         "",
         "",
-        "",
-        "",
         statement.finalTotal.label,
-        "",
-        "",
-        "",
-        "",
+        statement.totals.orderCost,
+        "إجمالي الفترة",
         statement.totals.orderCost,
         statement.totals.payments,
         statement.finalTotal.value
       ]);
     } else {
       columns = [
-        "التاريخ",
         "رقم الطلب",
+        "التاريخ",
         "رقم الإذن",
         "العميل / المشروع",
-        "البيان",
-        "الكود",
-        "العدد",
-        "المساحة م2",
-        "تكلفة البند",
-        "إجمالي الطلب"
+        "إجمالي الطلب",
+        "حالة الأوردر"
       ];
-      rows = [];
-      for (const order of statement.orders) {
-        rows.push([
-          order.date,
-          displayOrderNo(order.orderNo),
-          order.documentId || orderDocumentId(order.order),
-          [order.customerName, order.project].filter(Boolean).join(" / "),
-          `حالة الطلب: ${statusLabel(order.status)}`,
-          "",
-          "",
-          "",
-          "",
-          order.cost
-        ]);
-        for (const row of order.rows) {
-          rows.push([
-            "",
-            "",
-            "",
-            "",
-            row.description,
-            row.code,
-            row.quantity,
-            Number(numberValue(row.area).toFixed(3)),
-            row.cost,
-            ""
-          ]);
-        }
-      }
-      rows.push(["", "", "", "", statement.finalTotal.label, "", "", "", "", statement.finalTotal.value]);
+      rows = statement.orders.map((order) => [
+        displayOrderNo(order.orderNo),
+        order.date,
+        order.documentId || orderDocumentId(order.order),
+        supplierOrderCustomerProject(order),
+        order.cost,
+        statusLabel(order.status)
+      ]);
+      rows.push(["", "", "", statement.finalTotal.label, statement.finalTotal.value, ""]);
     }
     const ws = XLSX.utils.aoa_to_sheet([columns, ...rows]);
     ws["!dir"] = "rtl";
     ws["!cols"] = columns.map((column) => ({
-      wch: /البيان|العميل/.test(column) ? 38 : /المرجع|الكود/.test(column) ? 20 : 14
+      wch: /العميل/.test(column) ? 38 : /حالة/.test(column) ? 20 : 14
     }));
     applyReportWorksheetStyle(XLSX, ws, 0, rows.length);
     XLSX.utils.book_append_sheet(wb, ws, "Supplier Statement");
@@ -17629,7 +17759,12 @@ function StatusVariantApp() {
   const [appearance, setAppearance] = useState(readAppearanceSettings);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
+  const [sessionRefreshEpoch, setSessionRefreshEpoch] = useState(0);
   useDesktopPasswordRecovery(setPasswordRecoveryOpen, setMessage, setCurrentUser);
+  useSupabaseSessionLifecycle(currentUser, {
+    onPasswordRecovery: () => setPasswordRecoveryOpen(true),
+    onSessionRefresh: () => setSessionRefreshEpoch((value) => value + 1)
+  });
   const pdfJobRef = useRef(null);
   const reportLogoSrc = appearance.reportLogoDataUrl || loadingLogo;
 
@@ -17638,7 +17773,7 @@ function StatusVariantApp() {
     setData(next);
     setSelectedOrderKey((current) => next.orders?.some((order) => statusVariantOrderKey(order) === current) ? current : "");
     setPreviewStatusReport(null);
-  });
+  }, sessionRefreshEpoch);
 
   useEffect(() => {
     applyAppearanceSettings(appearance);
@@ -17679,15 +17814,6 @@ function StatusVariantApp() {
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  useEffect(() => {
-    const client = getSupabaseClient();
-    if (!client) return undefined;
-    const { data: listener } = client.auth.onAuthStateChange((event) => {
-      if (event === "PASSWORD_RECOVERY") setPasswordRecoveryOpen(true);
-    });
-    return () => listener?.subscription?.unsubscribe?.();
   }, []);
 
   useEffect(() => {
@@ -17929,33 +18055,32 @@ function StatusVariantApp() {
       </header>
       {message && <Notice message={message} onClose={() => setMessage("")} />}
       <section className="status-only-content">
-        <div className="status-actions-bar">
-          <button type="button" disabled={!statusReportHasRows} onClick={() => setPreviewStatusReport(statusReport)}><Eye size={16} />معاينة تقرير الحالة</button>
-          <button type="button" disabled={!statusReportHasRows || pdfBusy} onClick={() => generateStatusReportPdf()}><FileDown size={16} />PDF</button>
-          <button type="button" disabled={!statusReportHasRows || pdfBusy} onClick={() => generateStatusReportPdf({ share: true })}><Download size={16} />مشاركة</button>
-          <button type="button" disabled={loading} onClick={refreshStatusOrders}><RefreshCw size={16} />تحديث</button>
-        </div>
-        <div className="status-filter-panel">
-          <SearchBox value={query} onChange={setQuery} placeholder="بحث بالمورد / العميل / المشروع / رقم الطلب / رقم إذن المورد" />
-          <div className="status-filter-row">
-            <button type="button" onClick={() => setSupplierPopupOpen(true)}>المورد <span>{selectedSupplier || "كل الموردين"}</span></button>
-            <button type="button" onClick={() => setStatusPopupOpen(true)}>الحالات <span>{selectedStatuses.length ? `${selectedStatuses.length} محدد` : "كل الحالات"}</span></button>
-            <label className="status-date-filter">من<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-            <label className="status-date-filter">إلى<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-            {canViewCosts && <label className="status-cost-toggle"><input type="checkbox" checked={showCosts} onChange={(event) => setShowCosts(event.target.checked)} />إظهار التكلفة</label>}
-            <button type="button" onClick={clearFilters}>مسح عوامل التصفية</button>
+        <section className="status-workspace-tools" aria-label="بحث وتقارير حالة الطلبات">
+          <div className="status-workspace-commandbar">
+            <SearchBox value={query} onChange={setQuery} placeholder="بحث بالمورد / العميل / المشروع / رقم الطلب / رقم إذن المورد" />
+            <div className="status-workspace-actions">
+              <button type="button" className="icon-button" title="معاينة تقرير الحالة" disabled={!statusReportHasRows} onClick={() => setPreviewStatusReport(statusReport)}><Eye size={17} /></button>
+              <button type="button" className="icon-button" title="حفظ التقرير PDF" disabled={!statusReportHasRows || pdfBusy} onClick={() => generateStatusReportPdf()}><FileDown size={17} /></button>
+              <button type="button" className="icon-button" title="مشاركة التقرير" disabled={!statusReportHasRows || pdfBusy} onClick={() => generateStatusReportPdf({ share: true })}><Download size={17} /></button>
+            </div>
           </div>
-          <div className="status-info-line">
-            <span>عدد النتائج الظاهرة: {visibleOrders.length}</span>
-            <span>{connectionLabel}</span>
-            {selectedOrder && (
-              <>
-                <strong>نطاق التقرير والتكلفة: <bdi dir="ltr">{displayOrderNo(selectedOrder.orderNo)}</bdi></strong>
-                <button type="button" onClick={() => setSelectedOrderKey("")}>إلغاء تحديد الطلب</button>
-              </>
-            )}
-          </div>
-        </div>
+          <WorkspaceDisclosure title="تصفية الطلبات" icon={SlidersHorizontal} className="status-workspace-filters" aside={<bdi>{visibleOrders.length} طلب</bdi>}>
+            <div className="status-filter-row">
+              <button type="button" onClick={() => setSupplierPopupOpen(true)}>المورد <span>{selectedSupplier || "كل الموردين"}</span></button>
+              <button type="button" onClick={() => setStatusPopupOpen(true)}>الحالات <span>{selectedStatuses.length ? `${selectedStatuses.length} محدد` : "كل الحالات"}</span></button>
+              <label className="status-date-filter">من<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+              <label className="status-date-filter">إلى<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+              {canViewCosts && <label className="status-cost-toggle"><input type="checkbox" checked={showCosts} onChange={(event) => setShowCosts(event.target.checked)} />إظهار التكلفة</label>}
+              <button type="button" onClick={clearFilters}>مسح التصفية</button>
+            </div>
+          </WorkspaceDisclosure>
+          {selectedOrder && (
+            <div className="status-info-line">
+              <strong>التقرير والتكلفة: <bdi dir="ltr">{displayOrderNo(selectedOrder.orderNo)}</bdi></strong>
+              <button type="button" onClick={() => setSelectedOrderKey("")}>إلغاء تحديد الطلب</button>
+            </div>
+          )}
+        </section>
         <StatusOrderList orders={visibleOrders} selectedOrderKey={selectedOrderKey} onSelect={selectOrder} showCosts={costsVisible} />
         {costsVisible && statusCostSummary && (
           <div className="status-cost-summary status-only-cost-summary">

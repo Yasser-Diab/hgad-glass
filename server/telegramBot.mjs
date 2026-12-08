@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import XLSX from "xlsx";
@@ -17,22 +16,16 @@ const arabicDigits = new Map([
   ["۰", "0"], ["۱", "1"], ["۲", "2"], ["۳", "3"], ["۴", "4"],
   ["۵", "5"], ["۶", "6"], ["۷", "7"], ["۸", "8"], ["۹", "9"]
 ]);
-const pendingStatusUpdates = new Map();
-const telegramStatusActions = [
-  { status: "ordered", label: "تم الطلب" },
-  { status: "fabrication", label: "قيد التصنيع" },
-  { status: "ready", label: "جاهز للاستلام" },
-  { status: "collected", label: "تم الاستلام" }
-];
-
 let workbookRows = [];
 let workbookColumns = [];
 let suppliersCache = [];
-let supabaseOrdersByLookupCode = new Map();
 let lastLoadedAt = "";
 let dataSource = "Excel";
 let stopRequested = false;
 let warnedAboutExcelOnlyMode = false;
+let lastDataRefreshAt = 0;
+let dataRefreshPromise = null;
+let lastProcessedUpdateId = 0;
 
 function readEnvFile(filePath) {
   try {
@@ -73,7 +66,12 @@ const supabaseAccessToken = env.TELEGRAM_SUPABASE_ACCESS_TOKEN || "";
 const supabaseRefreshToken = env.TELEGRAM_SUPABASE_REFRESH_TOKEN || "";
 const telegramTopicName = env.TELEGRAM_TOPIC_NAME || "متابعة الكلف";
 const configuredTopicThreadId = Number(env.TELEGRAM_TOPIC_ID || env.TELEGRAM_MESSAGE_THREAD_ID || 0) || 0;
+const botStatePath = env.GLASS_ORDERS_BOT_STATE_PATH || path.join(tempRoot, "glass-orders-bot-topics.json");
 const topicThreadByChat = new Map();
+const BOT_DATA_CACHE_MS = Math.max(1000, Math.min(60000, Number(env.GLASS_ORDERS_BOT_CACHE_MS) || 5000));
+const TELEGRAM_LONG_POLL_TIMEOUT_SECONDS = 25;
+const TELEGRAM_API_BASE_URL = String(env.TELEGRAM_API_BASE_URL || "https://api.telegram.org").replace(/\/+$/, "");
+const TELEGRAM_RETRY_BASE_MS = Math.max(100, Math.min(120000, Number(env.GLASS_ORDERS_BOT_RETRY_BASE_MS) || 3000));
 const orderStatusLabels = {
   ordered: "تم الطلب من المورد",
   fabrication: "قيد التصنيع",
@@ -99,7 +97,7 @@ function sleep(ms) {
 }
 
 function retryDelayMs(attempt) {
-  const base = Math.min(120000, 3000 * (2 ** Math.max(0, attempt - 1)));
+  const base = Math.min(120000, TELEGRAM_RETRY_BASE_MS * (2 ** Math.max(0, attempt - 1)));
   const jitter = Math.floor(Math.random() * Math.min(5000, base * 0.25));
   return base + jitter;
 }
@@ -141,6 +139,38 @@ function numberValue(value) {
   const text = toLatinDigits(value).replace(/[^\d.,-]/g, "").replace(",", ".");
   const n = Number(text);
   return Number.isFinite(n) ? n : 0;
+}
+
+function nonNegativeNumberOrNull(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  let text = toLatinDigits(value)
+    .replace(/\u066C/g, ",")
+    .replace(/\u066B/g, ".")
+    .replace(/[^\d.,-]/g, "");
+  const lastComma = text.lastIndexOf(",");
+  const lastDot = text.lastIndexOf(".");
+  if (lastComma !== -1 && lastDot !== -1) {
+    text = lastComma > lastDot
+      ? text.replace(/\./g, "").replace(",", ".")
+      : text.replace(/,/g, "");
+  } else if (/^-?\d{1,3}(?:,\d{3})+$/.test(text)) {
+    text = text.replace(/,/g, "");
+  } else if (lastComma !== -1) {
+    text = text.replace(",", ".");
+  }
+  const n = Number(text);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function formatOrderCost(value) {
+  const amount = nonNegativeNumberOrNull(value);
+  return amount === null ? "-" : new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(amount);
+}
+
+function effectiveSupplierOrderCost(order = {}) {
+  const lumpSum = nonNegativeNumberOrNull(order.supplier_lump_sum_cost ?? order.supplierLumpSumCost);
+  if (lumpSum !== null) return lumpSum;
+  return nonNegativeNumberOrNull(order.totals?.supplierCost ?? order.totals?.supplier_cost) ?? 0;
 }
 
 function findColumn(aliases) {
@@ -187,6 +217,63 @@ function chatThreadKey(chatId, threadId = 0) {
   return `${chatId}:${threadId || 0}`;
 }
 
+function validTopicStateEntry(key, threadId) {
+  return typeof key === "string"
+    && key.length > 2
+    && key.length <= 480
+    && Number.isInteger(threadId)
+    && threadId > 0;
+}
+
+function validUpdateId(value) {
+  const updateId = Number(value);
+  return Number.isSafeInteger(updateId) && updateId > 0 ? updateId : 0;
+}
+
+function restoreTopicThreadState() {
+  try {
+    const persisted = JSON.parse(fs.readFileSync(botStatePath, "utf8"));
+    if (!persisted || typeof persisted !== "object" || Array.isArray(persisted)) return;
+    lastProcessedUpdateId = validUpdateId(persisted.lastProcessedUpdateId);
+    const persistedTopics = persisted.topics && typeof persisted.topics === "object" && !Array.isArray(persisted.topics)
+      ? persisted.topics
+      : persisted;
+    for (const [key, value] of Object.entries(persistedTopics)) {
+      const threadId = Number(value);
+      if (validTopicStateEntry(key, threadId)) topicThreadByChat.set(key, threadId);
+    }
+  } catch (error) {
+    if (error?.code !== "ENOENT") console.warn(`Telegram topic state could not be restored: ${error.message}`);
+  }
+}
+
+function persistTopicThreadState() {
+  try {
+    const entries = [...topicThreadByChat.entries()]
+      .filter(([key, value]) => validTopicStateEntry(key, Number(value)));
+    fs.mkdirSync(path.dirname(botStatePath), { recursive: true });
+    fs.writeFileSync(botStatePath, JSON.stringify({
+      version: 2,
+      lastProcessedUpdateId,
+      topics: Object.fromEntries(entries)
+    }), "utf8");
+  } catch (error) {
+    console.warn(`Telegram topic state could not be saved: ${error.message}`);
+  }
+}
+
+function nextTelegramUpdateOffset() {
+  return lastProcessedUpdateId > 0 ? lastProcessedUpdateId + 1 : 0;
+}
+
+function checkpointProcessedUpdate(update) {
+  const updateId = validUpdateId(update?.update_id);
+  if (!updateId) throw new Error("Telegram returned an update without a valid update ID.");
+  if (updateId <= lastProcessedUpdateId) return;
+  lastProcessedUpdateId = updateId;
+  persistTopicThreadState();
+}
+
 function rememberForumTopic(message) {
   const chatId = message?.chat?.id;
   const threadId = Number(message?.message_thread_id || 0);
@@ -196,7 +283,10 @@ function rememberForumTopic(message) {
     message?.reply_to_message?.forum_topic_edited?.name ||
     "";
   if (!chatId || !threadId || !createdName) return;
-  topicThreadByChat.set(chatThreadKey(chatId, normalizeArabic(createdName)), threadId);
+  const key = chatThreadKey(chatId, normalizeArabic(createdName));
+  if (topicThreadByChat.get(key) === threadId) return;
+  topicThreadByChat.set(key, threadId);
+  persistTopicThreadState();
 }
 
 function targetTopicThreadId(chatId) {
@@ -265,10 +355,9 @@ async function loadSupabase() {
     if (!byOrder.has(row.order_id)) byOrder.set(row.order_id, []);
     byOrder.get(row.order_id).push(row);
   }
-  supabaseOrdersByLookupCode = new Map();
-  workbookRows = [];
+  const nextWorkbookRows = [];
   for (const order of orders || []) {
-    rememberSupabaseOrder(order);
+    const totalOrderCost = effectiveSupplierOrderCost(order);
     const orderRows = byOrder.get(order.id) || [{}];
     const hasAnyExplicitReceived = orderRows.some((row) => row.received_quantity !== undefined && row.received_quantity !== null && row.received_quantity !== "");
     let legacyReceivedRemaining = hasAnyExplicitReceived ? 0 : numberValue(order.collected_pieces);
@@ -280,7 +369,7 @@ async function loadSupabase() {
         : Math.max(0, Math.min(quantity, legacyReceivedRemaining));
       if (!explicitReceived) legacyReceivedRemaining = Math.max(0, legacyReceivedRemaining - rowReceived);
       const rowRemaining = Math.max(0, quantity - rowReceived);
-      workbookRows.push({
+      nextWorkbookRows.push({
         "العميل": order.customer_name || "",
         "المشروع": order.project || "",
         "رقم الطلب": displayOrderNo(order.order_no),
@@ -288,6 +377,7 @@ async function loadSupabase() {
         "المورد": order.supplier_name || "",
         "التاريخ": order.order_date || "",
         "سعر الإذن": row.supplier_cost ?? order.totals?.supplierCost ?? 0,
+        "إجمالي تكلفة الطلب": totalOrderCost,
         "العدد": quantity,
         "عدد الاستلام": rowReceived,
         "العدد المتبقي": rowRemaining,
@@ -297,6 +387,7 @@ async function loadSupabase() {
       });
     }
   }
+  workbookRows = nextWorkbookRows;
   workbookColumns = workbookRows.length ? Object.keys(workbookRows[0]) : [];
   suppliersCache = [];
   lastLoadedAt = new Date().toLocaleString("ar-EG");
@@ -342,21 +433,6 @@ async function requireActiveBotProfile(client) {
   if (profile.role !== "admin" && profile.can_view_costs !== true) {
     throw new Error("Supabase bot profile does not have cost-view permission.");
   }
-}
-
-function rememberSupabaseOrder(order = {}) {
-  for (const value of [order.order_no, order.document_id]) {
-    const key = cleanCode(value);
-    if (!key) continue;
-    const matches = supabaseOrdersByLookupCode.get(key) || [];
-    if (!matches.some((candidate) => String(candidate.id) === String(order.id))) matches.push(order);
-    supabaseOrdersByLookupCode.set(key, matches);
-  }
-}
-
-function uniqueSupabaseOrderForCode(value) {
-  const matches = supabaseOrdersByLookupCode.get(cleanCode(value)) || [];
-  return matches.length === 1 ? matches[0] : null;
 }
 
 async function supabaseRpcAll(client, functionName, args = {}) {
@@ -426,15 +502,25 @@ async function loadDataSource() {
   if (hasSupabaseStatusSession()) return loadSupabase();
   if (hasPartialSupabaseStatusSession() && !warnedAboutExcelOnlyMode) {
     warnedAboutExcelOnlyMode = true;
-    console.warn("Telegram bot is using Excel-only reporting. Start it from the signed-in Windows app to enable secure order-status updates.");
+    console.warn("Telegram bot is using Excel-only reporting. Start it from the signed-in Windows app to restore live order data.");
   }
   return loadWorkbook();
 }
 
 async function refreshDataSourceForRequest() {
-  const count = await loadDataSource();
-  console.log(`Telegram bot refreshed ${count} rows from ${dataSource}.`);
-  return count;
+  if (lastDataRefreshAt && Date.now() - lastDataRefreshAt < BOT_DATA_CACHE_MS) return workbookRows.length;
+  if (dataRefreshPromise) return dataRefreshPromise;
+  dataRefreshPromise = (async () => {
+    const count = await loadDataSource();
+    lastDataRefreshAt = Date.now();
+    console.log(`Telegram bot refreshed ${count} rows from ${dataSource}.`);
+    return count;
+  })();
+  try {
+    return await dataRefreshPromise;
+  } finally {
+    dataRefreshPromise = null;
+  }
 }
 
 function suppliers() {
@@ -465,11 +551,29 @@ function totalsForRows(rows) {
   return { received, remaining, quantity };
 }
 
+function totalOrderCostForRows(rows) {
+  const grossTotalColumn = findColumn(["إجمالي تكلفة الطلب", "إجمالي الطلب"]);
+  if (grossTotalColumn) {
+    const grossTotal = rows
+      .map((row) => nonNegativeNumberOrNull(row[grossTotalColumn]))
+      .find((value) => value !== null);
+    if (grossTotal !== undefined) return grossTotal;
+  }
+
+  const lineCostColumn = findColumn(["سعر الأذن", "سعر الاذن", "سعر الإذن"]);
+  if (!lineCostColumn) return null;
+  const lineCosts = rows
+    .map((row) => nonNegativeNumberOrNull(row[lineCostColumn]))
+    .filter((value) => value !== null);
+  return lineCosts.length ? lineCosts.reduce((total, value) => total + value, 0) : null;
+}
+
 function searchReply(query, matches) {
   const first = matches[0] || {};
   const totals = totalsForRows(matches);
   const workflowStatus = statusLabel(cell(first, ["حالة الاوردرات", "حالة الأوردرات", "الحالة"], ""));
   const receiptStatus = totals.remaining > 0 ? "لم يتم الاستلام بالكامل" : "تم الاستلام من المورد";
+  const totalCost = totalOrderCostForRows(matches);
   const details = [
     `تفاصيل رقم ${query}`,
     "------------------------",
@@ -479,7 +583,7 @@ function searchReply(query, matches) {
     `رقم الإذن: ${cell(first, ["رقم الاذن", "رقم الإذن"], "-") || "-"}`,
     `المورد: ${cell(first, ["المورد"], "-") || "-"}`,
     `التاريخ: ${formatDate(cell(first, ["التاريخ", "تاريخ"], ""))}`,
-    `سعر الإذن: ${cell(first, ["سعر الأذن", "سعر الاذن", "سعر الإذن"], "-") || "-"}`,
+    `إجمالي تكلفة الطلب: ${formatOrderCost(totalCost)}`,
     "------------------------",
     `عدد الاستلام: ${Math.round(totals.received)}`,
     `العدد المتبقي: ${Math.round(totals.remaining)}`,
@@ -568,97 +672,38 @@ async function createSupplierPdf(supplier, rows) {
   return filePath;
 }
 
-async function telegramJson(method, payload) {
-  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+async function telegramRequest(method, options, timeoutMs) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(`${TELEGRAM_API_BASE_URL}/bot${botToken}/${method}`, { ...options, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`Telegram ${method} timed out after ${Math.round(timeoutMs / 1000)} seconds.`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function telegramJson(method, payload, timeoutMs = method === "getUpdates" ? (TELEGRAM_LONG_POLL_TIMEOUT_SECONDS + 10) * 1000 : 15000) {
+  const response = await telegramRequest(method, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload)
-  });
+  }, timeoutMs);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) throw new Error(data.description || `Telegram HTTP ${response.status}`);
   return data.result;
 }
 
 async function telegramForm(method, form) {
-  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+  const response = await telegramRequest(method, {
     method: "POST",
     body: form
-  });
+  }, 60000);
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.ok === false) throw new Error(data.description || `Telegram HTTP ${response.status}`);
   return data.result;
-}
-
-function callbackButton(text, data) {
-  return { text, callback_data: data };
-}
-
-function prunePendingStatusUpdates() {
-  const now = Date.now();
-  for (const [token, pending] of pendingStatusUpdates) {
-    if (pending.expiresAt <= now) pendingStatusUpdates.delete(token);
-  }
-}
-
-function statusButtonsForOrder(chatId, threadId, order = {}) {
-  prunePendingStatusUpdates();
-  const orderId = String(order.id || "").trim();
-  if (!orderId) return null;
-  const currentStatus = String(order.status || "").trim();
-  const actions = telegramStatusActions.filter((action) => action.status !== currentStatus);
-  if (!actions.length) return null;
-  return {
-    inline_keyboard: actions.map((action) => {
-      const token = randomUUID().replace(/-/g, "").slice(0, 18);
-      pendingStatusUpdates.set(token, {
-        chatId: String(chatId),
-        threadId: Number(threadId || 0),
-        orderId,
-        orderNo: displayOrderNo(order.order_no),
-        documentId: String(order.document_id || ""),
-        status: action.status,
-        statusRevision: Math.max(0, Math.trunc(numberValue(order.status_revision))),
-        expiresAt: Date.now() + (10 * 60 * 1000)
-      });
-      return [callbackButton(action.label, `status:${token}:${action.status}`)];
-    })
-  };
-}
-
-function pendingStatusUpdateForCallback(query = {}) {
-  prunePendingStatusUpdates();
-  const match = String(query.data || "").match(/^status:([a-f0-9]{18}):(ordered|fabrication|ready|collected)$/);
-  if (!match) return null;
-  const pending = pendingStatusUpdates.get(match[1]);
-  if (!pending || pending.status !== match[2]) return null;
-  const chatId = String(query.message?.chat?.id || "");
-  const threadId = Number(query.message?.message_thread_id || 0);
-  if (pending.chatId !== chatId || pending.threadId !== threadId) return null;
-  pendingStatusUpdates.delete(match[1]);
-  return pending;
-}
-
-async function answerCallbackQuery(query, text) {
-  if (!query?.id) return;
-  await telegramJson("answerCallbackQuery", {
-    callback_query_id: query.id,
-    text,
-    show_alert: false
-  });
-}
-
-async function updateSupabaseOrderStatus(pending) {
-  const client = await createSupabaseSessionClient();
-  await requireActiveBotProfile(client);
-  const result = await client.rpc("update_order_status", {
-    p_order_id: pending.orderId,
-    p_document_id: pending.documentId || null,
-    p_status: pending.status,
-    p_app_version: "0.1.14",
-    p_client_type: `telegram_bot|status_revision=${Math.max(0, Math.trunc(numberValue(pending.statusRevision)))}`
-  });
-  if (result.error) throw result.error;
-  return result.data;
 }
 
 async function sendMessage(chatId, text, extra = {}) {
@@ -689,51 +734,29 @@ async function handleMessage(message) {
   if (!chatId || !code) return;
   await refreshDataSourceForRequest();
   const matches = orderMatches(code);
-  const order = dataSource === "Supabase" ? uniqueSupabaseOrderForCode(code) : null;
-  const markup = order ? statusButtonsForOrder(chatId, threadId, order) : null;
-  const statusUpdateNotice = matches.length && dataSource !== "Supabase"
-    ? "\n\nتحديث حالة الطلب متاح عند تشغيل البوت من تطبيق Windows بعد تسجيل الدخول."
-    : "";
   await sendMessage(
     chatId,
-    matches.length ? `${searchReply(code, matches)}${statusUpdateNotice}` : "لا توجد بيانات لهذا الرقم.",
-    threadExtra(threadId, markup ? { reply_markup: markup } : {})
+    matches.length ? searchReply(code, matches) : "لا توجد بيانات لهذا الرقم.",
+    threadExtra(threadId)
   );
 }
 
-async function handleCallback(query) {
-  const pending = pendingStatusUpdateForCallback(query);
-  if (!pending) {
-    await answerCallbackQuery(query, "هذا الاختيار غير صالح أو انتهت صلاحيته. ابحث عن الطلب مرة أخرى.");
-    return;
-  }
-  try {
-    await updateSupabaseOrderStatus(pending);
-    await refreshDataSourceForRequest();
-    const label = statusLabel(pending.status);
-    await answerCallbackQuery(query, `تم التحديث: ${label}`);
-    await sendMessage(
-      pending.chatId,
-      `تم تحديث حالة ${pending.orderNo} إلى: ${label}.`,
-      threadExtra(pending.threadId)
-    );
-  } catch (error) {
-    console.error(`Telegram status update error: ${error.message}`);
-    await answerCallbackQuery(query, "تعذر تحديث الحالة. ابحث عن الطلب وحاول مرة أخرى.");
-  }
+async function handleUpdate(update) {
+  if (update.message) await handleMessage(update.message);
 }
 
-async function handleUpdate(update) {
-  try {
-    if (update.message) await handleMessage(update.message);
-    if (update.callback_query) await handleCallback(update.callback_query);
-  } catch (error) {
-    console.error(`Update handling error: ${error.message}`);
+async function processPendingUpdates(updates) {
+  for (const update of updates || []) {
+    const updateId = validUpdateId(update?.update_id);
+    if (!updateId) throw new Error("Telegram returned an update without a valid update ID.");
+    if (updateId <= lastProcessedUpdateId) continue;
+    await handleUpdate(update);
+    checkpointProcessedUpdate(update);
   }
 }
 
 async function main() {
-  const count = await loadDataSource();
+  const count = await refreshDataSourceForRequest();
   console.log(`Telegram bot helper loaded ${count} rows from ${dataSource}.`);
   if (process.env.GLASS_ORDERS_BOT_DRY_RUN === "1") return;
   if (!botToken) {
@@ -746,24 +769,22 @@ async function main() {
   });
   console.log("Telegram bot polling started.");
   console.log("BOT_STATUS:running");
-  let offset = 0;
+  let offset = nextTelegramUpdateOffset();
   let retryAttempt = 0;
   while (!stopRequested) {
     try {
       const updates = await telegramJson("getUpdates", {
-        timeout: 25,
+        timeout: TELEGRAM_LONG_POLL_TIMEOUT_SECONDS,
         offset,
-        allowed_updates: ["message", "callback_query"]
+        allowed_updates: ["message"]
       });
       if (retryAttempt > 0) {
         console.log("Telegram bot polling reconnected.");
         console.log("BOT_STATUS:running");
       }
       retryAttempt = 0;
-      for (const update of updates || []) {
-        offset = Math.max(offset, Number(update.update_id) + 1);
-        await handleUpdate(update);
-      }
+      await processPendingUpdates(updates);
+      offset = nextTelegramUpdateOffset();
     } catch (error) {
       retryAttempt += 1;
       const delay = retryDelayMs(retryAttempt);
@@ -778,6 +799,8 @@ async function main() {
 
 process.on("SIGTERM", () => { stopRequested = true; });
 process.on("SIGINT", () => { stopRequested = true; });
+
+restoreTopicThreadState();
 
 await main().catch((error) => {
   console.error(`Telegram bot startup failed: ${error?.message || error}`);
