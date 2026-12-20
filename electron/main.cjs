@@ -763,19 +763,23 @@ async function printPdfHtml(payload = {}) {
   });
   const tempPath = path.join(app.getPath("temp"), `glass-orders-report-${Date.now()}-${Math.random().toString(16).slice(2)}.html`);
   try {
-    fs.writeFileSync(tempPath, injectPdfPrintAssets(payload.html || ""), "utf8");
+    const tickets = payload.reportType === "tickets";
+    if (tickets && ![payload.widthMm,payload.heightMm].every(n => Number.isFinite(n) && n > 0 && n <= 1000))
+      throw new Error("Invalid ticket size");
+    await fs.promises.writeFile(tempPath, tickets ? payload.html : injectPdfPrintAssets(payload.html || ""), "utf8");
     await printWindow.loadFile(tempPath);
     await waitForPrintableContent(printWindow.webContents);
     const pdfBuffer = await printWindow.webContents.printToPDF({
       printBackground: true,
       preferCSSPageSize: true,
       landscape: false,
-      pageSize: "A4",
+      pageSize: tickets ? {width:payload.widthMm/25.4,height:payload.heightMm/25.4} : "A4",
       displayHeaderFooter: false,
-      margins: { marginType: "none" }
+      margins: { top:0, right:0, bottom:0, left:0 }
     });
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, pdfBuffer);
+    const output = tickets ? await require("./ticket-pdf.cjs").exactTicketPdf(pdfBuffer,payload) : pdfBuffer;
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.promises.writeFile(filePath, output);
     if (payload.saveSettings?.openPdfAfterSave) {
       shell.openPath(filePath).catch(() => null);
     }

@@ -333,7 +333,7 @@
   .entry-table-options .field > select { min-block-size: 44px; }
   .entry-worksheet .smart-table {
     --entry-description-limit: 76px;
-    --entry-mode-limit: 86px;
+    --entry-mode-limit: 122px;
   }
   .entry-worksheet .description { padding-inline: 5px; font-size: .78rem; overflow-wrap: anywhere; }
   .entry-worksheet .description > span {
@@ -348,7 +348,7 @@
 }
 
 @media (min-width: 701px) and (max-width: 1050px) and (max-height: 550px) {
-  .entry-worksheet .smart-table { --entry-description-limit: 160px; --entry-mode-limit: 92px; }
+  .entry-worksheet .smart-table { --entry-description-limit: 160px; --entry-mode-limit: 124px; }
 }
 
 @media (max-width: 700px) and (pointer: coarse) {

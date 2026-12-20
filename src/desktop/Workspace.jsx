@@ -43,16 +43,16 @@ export function GlassDesktop({ tabs, layout, onLayout, onOpen, metrics = {} }) {
   </section>;
 }
 
-export function GlassTaskbar({ tabs, open, pinned, active, dirty, onNavigate, onClose, onSearch, version }) {
+export function GlassTaskbar({ tabs, open, pinned, active, dirty, onNavigate, onClose, onToggle, onSearch, version }) {
   const ids = [...new Set([...pinned,...open])];
   return <nav className="glass-taskbar" aria-label="شريط المهام">
     <button type="button" className="glass-taskbar-home" title="سطح المكتب" aria-label="سطح المكتب" aria-current={active === "desktop" ? "page" : undefined} onClick={() => onNavigate("desktop")}><Home size={17} /></button>
-    <button type="button" className="glass-taskbar-search" title="بحث شامل" aria-label="بحث شامل" onClick={onSearch}><Search size={17} /><span>بحث شامل</span></button>
+    {onSearch && <button type="button" className="glass-taskbar-search" title="بحث شامل" aria-label="بحث شامل" onClick={onSearch}><Search size={17} /><span>بحث شامل</span></button>}
     <div className="glass-taskbar-tabs">{ids.map((id) => {
       const [,label,Icon] = tabs.find(([tab]) => tab === id) || [];
       if (!Icon) return null;
       return <div key={id} className={`glass-task${active === id ? " current" : ""}`}>
-        <button type="button" aria-current={active === id ? "page" : undefined} aria-label={label} title={dirty && id === "entry" ? `${label}: مسودة غير محفوظة` : label} onClick={() => onNavigate(active === id ? "desktop" : id)}><Icon size={16} /><span>{label}</span>{dirty && id === "entry" && <i aria-hidden="true" />}</button>
+        <button type="button" aria-current={active === id ? "page" : undefined} aria-label={label} title={dirty && id === "entry" ? `${label}: مسودة غير محفوظة` : label} onClick={() => active === id ? onToggle(id) : onNavigate(id)}><Icon size={16} /><span>{label}</span>{dirty && id === "entry" && <i aria-hidden="true" />}</button>
         {open.includes(id) && <button type="button" className="glass-close-task" title={`إغلاق ${label}`} aria-label={`إغلاق ${label}`} onClick={() => onClose(id)}><X size={13} /></button>}
       </div>;
     })}</div>

@@ -47,20 +47,32 @@
 }
 
 .ticket-company { inline-size: var(--ticket-logo); block-size: var(--ticket-logo); object-fit: contain; flex: none; }
-.ticket-identity { display: flex; align-items: baseline; justify-content: space-between; flex: 1; gap: .6mm var(--ticket-gap); min-width: 0; }
-.ticket-compact .ticket-identity, .ticket-tiny .ticket-identity { flex-wrap: wrap; }
+.ticket-identity { display: flex; align-items:center; justify-content:space-between; flex:1; gap:var(--ticket-gap); min-width:0; }
+.ticket-destination {
+  flex: 1 0 40%;
+  min-width: 0;
+  display: grid;
+  text-align: center;
+  overflow-wrap: anywhere;
+  line-height: 1.18;
+  font-size: calc(var(--ticket-label-size) * 1.12 * var(--ticket-text-scale));
+}
+.ticket-destination bdi:first-child { font-weight: 900; font-size: 1.13em; }
+.ticket-compact .ticket-order-no, .ticket-tiny .ticket-order-no { font-size: calc(var(--ticket-label-size) * var(--ticket-text-scale)); }
 
+.ticket-compact .ticket-code, .ticket-tiny .ticket-code {font-size:calc(var(--ticket-code-size) * .77 * var(--ticket-text-scale));}
+.ticket-card .ticket-order-no { white-space:nowrap; }
 .ticket-code {
   min-width: 0;
   overflow-wrap: anywhere;
   color: #000;
-  font-size: calc(var(--ticket-code-size) * var(--ticket-text-scale));
+  font-size: calc(var(--ticket-code-size) * .86 * var(--ticket-text-scale));
   font-weight: 800;
   line-height: 1.15;
 }
 
 .ticket-order-no {
-  font-size: calc(var(--ticket-label-size) * 1.45 * var(--ticket-text-scale));
+  font-size: calc(var(--ticket-label-size) * 1.14 * var(--ticket-text-scale));
   font-weight: 800;
   overflow-wrap: anywhere;
 }
@@ -87,10 +99,10 @@
 
 .ticket-measurement {
   display: flex;
-  direction: rtl;
-  justify-content: center;
-  align-items: baseline;
-  gap: .18em;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  gap: 0;
   text-align: center;
   white-space: nowrap;
   color: #000;
@@ -100,7 +112,7 @@
 .ticket-measurement .measurement-unit {
   display: inline-block;
   font-family: Arial, Tahoma, GlassTicketCairo, sans-serif;
-  font-size: .67em;
+  font-size: .41em;
   unicode-bidi: isolate;
 }
 
@@ -172,6 +184,12 @@
 .ticket-footer.has-barcode .ticket-counters { flex-direction: column; align-items: center; gap: .25mm; }
 .ticket-compact .ticket-footer.has-barcode:has(.ticket-counters), .ticket-tiny .ticket-footer.has-barcode:has(.ticket-counters) { grid-template-columns: minmax(0, 1fr); }
 .ticket-compact .ticket-footer.has-barcode .ticket-counters, .ticket-tiny .ticket-footer.has-barcode .ticket-counters { flex-direction: row; }
+.ticket-compact .ticket-footer.has-barcode {position:relative; padding-block-start:.25mm;}
+.ticket-compact .ticket-footer.has-barcode .ticket-counters {
+  position:absolute;
+  inset:auto 0 0;
+  line-height:1;
+}
 
 .ticket-counters {
   display: flex;
@@ -201,8 +219,13 @@
 }
 
 .ticket-barcode img { object-fit: fill; max-width: var(--ticket-barcode-width); }
-.ticket-tiny .ticket-measurement { white-space: normal; }
+.ticket-measurement > bdi { display:block; white-space:nowrap; overflow-wrap:normal; word-break:keep-all; }
+.ticket-compact .ticket-measurement .measurement-unit, .ticket-tiny .ticket-measurement .measurement-unit { font-size:.48em; }
 
+.ticket-compact:not(.ticket-portrait) .ticket-destination {flex-basis:34%;}
+.ticket-compact:not(.ticket-portrait) .ticket-body { gap:0; }
+.ticket-compact:not(.ticket-portrait) .ticket-description {line-height:1.1;}
+.ticket-compact:not(.ticket-portrait) .ticket-layer-sizes {line-height:1.05;}
 .ticket-tiny .ticket-top { padding-block-end: .2mm; }
 .ticket-tiny .ticket-footer { padding-block-start: .15mm; }
 

@@ -1,0 +1,45 @@
+:root body .factory-shell.glass-manager-shell {
+  display:flex; flex-direction:column; width:100%;height:100dvh; min-height:0; padding:10px 14px 5px;
+  padding-block-start:max(env(safe-area-inset-top),10px);padding-block-end:max(env(safe-area-inset-bottom),5px);
+  gap:8px;overflow:hidden; --glass-card-bg:var(--surface);
+}
+.supply-title { display:grid; gap:3px; flex:none; }
+.supply-title small { max-width:30ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.factory-shell .factory-header {border-block-end:1px solid var(--line);padding-bottom:6px;flex-wrap:nowrap;}
+.factory-shell .window-path {flex:1;}
+.factory-shell .factory-header .actions {flex:none;}
+.factory-shell .supply-launcher>button {background:var(--surface);font-weight:600;}
+.factory-shell .supply-launcher svg {color:var(--gold);}
+.supply-entry-tools {display:flex;align-items:center; gap:6px;flex-wrap:wrap;}
+.supply-entry-tools button { min-height:32px;font-size:13px;padding:4px 9px; }
+:root .factory-shell .workspace.supply-sheet {padding:0;min-height:min(265px,56dvh);height:auto;flex:1;}
+.billing-view,.billing-editor {display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr);}
+.billing-editor {width:min(100%,780px);margin:16px auto;}
+.billing-rates>div,.unpriced-orders>div {display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-block:10px;border-block-end:1px solid var(--line);}
+.billing-rates>div>div,.unpriced-orders span {flex:1 0 min(210px,100%);overflow-wrap:anywhere;}
+.billing-rates label {display:grid;gap:5px;flex:0 1 150px;}
+.billing-rates bdi {min-width:90px;text-align:end;font-variant-numeric:tabular-nums;}
+.billing-fields {display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;}
+.billing-fields label {display:grid;gap:6px;flex:1 1 180px;min-width:0;}
+.billing-report {display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr);}
+.billing-report header {color:var(--muted);display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;}
+.billing-report header h2 {font-size:19px;margin:0;margin-inline-end:auto;}
+.billing-summary {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));}
+.billing-summary div {color:var(--muted);display:grid;gap:5px;background:var(--surface-2);padding:10px;border-radius:6px;}
+.billing-summary bdi {font-weight:700;font-size:18px;color:var(--body-font-color);text-align:right;}
+.billing-summary div:last-child bdi {color:var(--gold);}
+.billing-scroll {overflow:auto;}
+.billing-scroll table {width:100%;border-collapse:collapse;min-width:620px;}
+.billing-scroll td,.billing-scroll th {border-bottom:1px solid var(--line);text-align:right;padding:10px 8px;font-variant-numeric:tabular-nums;}
+.billing-scroll th {background:var(--surface-2);color:var(--muted);}
+.billing-scroll .ledger-action {white-space:nowrap;}
+.ledger-action button {padding:0;width:32px;min-height:32px;margin-inline:2px;}
+@media(max-width:850px) {
+  .factory-header .supply-title,.factory-header>img {display:none;}
+  :root body .factory-shell.glass-manager-shell {padding-inline:5px;}
+  .factory-shell .factory-header {gap:6px;}
+  .factory-shell .factory-header .actions {width:auto;}
+  :root .factory-shell .factory-header .actions select {width:98px;height:34px;min-height:34px;}
+  .supply-entry-tools {flex-wrap:nowrap;overflow:auto;}
+  .supply-entry-tools button {flex:none; font-size:12px;}
+}

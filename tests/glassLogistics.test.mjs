@@ -9,6 +9,8 @@ const labels = sql("20261219135141_issue_manufacturing_piece_labels");
 const logistics = sql("20261219144559_glass_logistics_and_factory_access");
 const leanSync = sql("20261219181442_linked_workspaces_and_lean_sync");
 const supplyLogin = sql("20261220125901_supply_login_and_label_signal");
+const accounts = sql("20261220190608_factory_customer_ledger_and_order_codes");
+const linked = sql("20261220192456_supplier_beneficiaries_and_manual_receiving");
 const uuid = (number) => `00000000-0000-4000-8000-${String(number).padStart(12,"0")}`;
 const date = "2026-12-19T12:00:00Z";
 
@@ -32,7 +34,7 @@ async function fixture(type = "text", connection, lean = false) {
       create table public.learned_options(id ${type} primary key);
       create table public.app_settings(key text primary key);
       create table public.glass_orders(id ${type} primary key,supplier_id ${type},order_no text,status text,project text,customer_name text,
-        collected_pieces numeric default 0,status_revision bigint default 0,totals jsonb default '{}',supplier_lump_sum_cost numeric,created_at timestamptz default now(),updated_at timestamptz default '${date}');
+        order_date date default '2026-01-01',collected_pieces numeric default 0,status_revision bigint default 0,totals jsonb default '{}',supplier_lump_sum_cost numeric,created_at timestamptz default now(),updated_at timestamptz default '${date}');
       create table public.glass_order_rows(id ${type} primary key,order_id ${type},line_no int,code text,quantity numeric,description text,
         glass_mode text,notes text,layer_offset jsonb,extra_direction text, double_gap text,triplex_pvb text,layers jsonb,drawing jsonb default '{}',
         supplier_unit_price numeric,supplier_material_unit_price numeric,supplier_cost numeric,
@@ -71,7 +73,7 @@ async function fixture(type = "text", connection, lean = false) {
     `);
     await db.exec(labels);
     await db.exec(logistics);
-    if (lean) await db.exec(leanSync + "\n" + supplyLogin);
+    if (lean) await db.exec(leanSync + "\n" + supplyLogin + "\n" + accounts + "\n" + linked);
     return db;
   } catch (error) {
     if (!connection) await db.close();
@@ -91,6 +93,70 @@ const scan = (db, code, mode) => one(db,"select public.glass_resolve_scan($1,$2)
 const dispatch = (db, number, codes) => one(db,"select public.glass_dispatch($1,'Truck 23',$2::text[])",[uuid(number),codes]);
 const receive = (db, number, items) => one(db,"select public.glass_receive($1,$2::jsonb)",[uuid(number),JSON.stringify(items)]);
 const received = (code) => ({code,state:"received"});
+
+test("report code is stable without changing manual receipt; issued, replaced and void labels are checked",async t=>{
+  const db=await fixture("text",null,true);
+  t.after(()=>db.close());
+  await as(db,1);
+  const report=()=>one(db,"select public.glass_order_report_code($1,'GO-0010',$2)",[uuid(20),date]);
+  const first=await report();
+  assert.match(first.code,/^O\d{10}$/);
+  assert.deepEqual(await report(),first);
+  assert.deepEqual(await one(db,"select public.glass_order_logistics()"),[]);
+  const result=await issue(db,20,2);
+  assert.equal(result.orderCode,first.code);
+  const check=()=>one(db,"select public.glass_check_piece_codes($1,$2,$3)",[uuid(20),date,result.labels.map(l=>l.code)]);
+  assert.equal(await check(),true);
+  await one(db,"select public.glass_void_unused_labels($1,$2)",[uuid(20),date]);
+  assert.equal(await check(),false);
+  const next=await report();
+  assert.notEqual(next.code,first.code);
+  assert.equal((await issue(db,20,2)).orderCode,next.code);
+});
+
+test("factory billing isolates worksheets and payments, protects issued parts and rejects stale edits",async t=>{
+  const db=await fixture("uuid",null,true);
+  t.after(()=>db.close());
+  await db.query("insert into app_private.glass_factory_members(auth_user_id,supplier_id,display_name,role) values($1,$2,'A','manager'),($3,$4,'B','manager'),($5,$2,'C','dispatch')",[uuid(3),uuid(10),uuid(4),uuid(11),uuid(5)]);
+  await as(db,3);
+  const id=uuid(81),job=uuid(82);
+  const write=(rev=0,name="Buyer")=>one(db,"select public.glass_customer_record($1,$2,$3,'123','Cairo','')",[id,rev,name]);
+  const ledger=()=>one(db,"select public.glass_customer_statement($1)",[id]);
+  const payment=(rev=0,value=25,voided=false)=>one(db,"select public.glass_customer_payment($1,$2,$3,'2026-01-02',$4,'Test',$5)",[uuid(83),id,rev,value,voided]);
+  const create=(revision=0,width=500,price=100)=>one(db,"select public.glass_save_own_worksheet($1,$2,'Site','2026-01-01',$3::jsonb,$4::jsonb,$5,$6)",
+    [job,id,JSON.stringify([{code:"A",description:"Clear",quantity:2,widthMm:width,heightMm:800,
+      layers:[{width:40,height:80,price}]}]),JSON.stringify({rows:[{price}],beneficiary:"End customer"}),price,revision]);
+  const read=()=>one(db,"select public.glass_own_worksheet($1)",[job]);
+  await write();
+  const first=await create();
+  assert.deepEqual(await create(),first);
+  assert.equal((await read()).worksheet.rows[0].price,100);
+  assert.equal((await one(db,"select public.glass_factory_print_labels($1)",[job])).beneficiary,"End customer");
+  assert.equal((await ledger()).orders[0].beneficiary,"End customer");
+  assert.equal((await one(db,"select public.glass_supply_job($1)",[job])).details[0].layers[0].width,"40");
+  assert.doesNotMatch(JSON.stringify(await one(db,"select public.glass_supply_job($1)",[job])),/price/);
+  assert.equal((await create(1,500,120)).orderCode,first.orderCode);
+  await assert.rejects(create(1),/RECORD_CHANGED/);
+  const changed=await create(2,600,120);
+  assert.notEqual(changed.orderCode,first.orderCode);
+  await one(db,"select public.glass_factory_update_job($1,3,'acknowledged')",[job]);
+  await assert.rejects(create(3,700),/JOB_LOCKED/);
+  await write(1,"Buyer 2");
+  await assert.rejects(write(1),/RECORD_CHANGED/);
+  await payment();await payment();
+  assert.equal((await ledger()).payments.length,1);
+  await payment(1,35);
+  await assert.rejects(payment(1,1),/RECORD_CHANGED/);
+  await payment(2,35,true);
+  const result=await ledger();
+  assert.equal(result.customer.name,"Buyer 2");
+  assert.equal(result.orders[0].amount,120);
+  assert.equal(result.payments[0].voided,true);
+  for(const actor of [4,5,2]) {
+    await as(db,actor);
+    for (const op of [ledger,read,payment,()=>create(3),()=>write(2)]) await assert.rejects(op(),/ACCESS_DENIED|RECORD_CHANGED/);
+  }
+});
 
 test("lean sync sends only changed documents, masks supplier prices and handles deletes", async (t) => {
   const db = await fixture("text",null,true);
@@ -150,7 +216,8 @@ test("Supply onboarding isolates existing Manager users and restricts resumption
   await issue(db,20,2);
   const delta = await one(db,"select public.glass_sync_delta(0)");
   assert.equal(delta.revision,1);
-  assert.equal(delta.logistics[0].tracked,true);
+  assert.equal(delta.logistics[0].labelled,true);
+  assert.equal(delta.logistics[0].tracked,false);
   assert.deepEqual(delta.orders,[]);
   await issue(db,20,2);
   assert.deepEqual(await one(db,"select public.glass_sync_delta(1)"),{revision:1});
@@ -178,6 +245,28 @@ test("Supply loads scoped summaries and job details, only Supply dispatches", as
   assert.deepEqual(roster.pulse,await one(db,"select public.glass_supply_pulse()"));
   const selected = await one(db,"select public.glass_supply_job($1)",[job.id]);
   assert.equal(selected.details.length,1);
+  const buyer=roster.customers.find(c=>c.is_hgad);
+  assert.equal(buyer.name,"HGAD");
+  assert.equal(selected.customer,"HGAD");
+  assert.equal(selected.beneficiary,"Buyer");
+  const tickets=await one(db,"select public.glass_factory_print_labels($1)",[job.id]);
+  assert.deepEqual([tickets.customer,tickets.beneficiary,tickets.project,tickets.labels[1].piece],["HGAD","Buyer","Building A","2"]);
+  const costs=(rev=null,rates=null,total=null)=>one(db,"select public.glass_hgad_pricing($1,$2,$3,$4)",[job.id,rev,rates,total]);
+  const statement=()=>one(db,"select public.glass_customer_statement($1)",[buyer.id]);
+  assert.equal((await statement()).orders[0].amount,null);
+  assert.equal((await costs()).lines[0].area,1);
+  await assert.rejects(costs(1,'[null]'),/GLASS_INVALID_PRICE/);
+  assert.deepEqual(await costs(1,'[250]',410),{total:410});
+  await assert.rejects(costs(1,'[4]'),/GLASS_RECORD_CHANGED/);
+  assert.deepEqual(await costs(2,'[250]'),{total:250});
+  assert.equal((await statement()).orders[0].amount,250);
+  await one(db,"select public.glass_customer_payment($1,$2,0,'2026-01-02',150,'Receipt',false)",[uuid(89),buyer.id]);
+  assert.equal((await statement()).payments[0].amount,150);
+  await assert.rejects(one(db,"select public.glass_customer_record($1,1,'Renamed','','','')",[buyer.id]),/GLASS_RESERVED_CUSTOMER/);
+  await as(db,4);
+  await assert.rejects(costs(),/GLASS_ACCESS_DENIED/);
+  await assert.rejects(statement(),/GLASS_ACCESS_DENIED/);
+  await as(db,3);
   assert.doesNotMatch(JSON.stringify(selected),/unitPrice|supplierUnitPrice/);
   for (const [i,state] of ["acknowledged","production","ready"].entries()) await one(db,"select public.glass_factory_update_job($1,$2,$3)",[job.id,i+1,state]);
   assert.notDeepEqual(roster.pulse,await one(db,"select public.glass_supply_pulse()"));
@@ -188,6 +277,34 @@ test("Supply loads scoped summaries and job details, only Supply dispatches", as
   const changes = await one(db,"select public.glass_sync_delta(0)");
   assert.ok(changes.scopes.includes("logistics"));
   assert.equal(changes.orders[0].collected_pieces,2);
+  assert.equal(changes.logistics[0].tracked,true);
+});
+
+test("manual quantities survive issue and dispatch, only a confirmed scan locks a row", async t=>{
+  const db=await fixture("uuid",null,true);
+  t.after(()=>db.close());
+  await db.query("insert into app_private.glass_factory_members(auth_user_id,supplier_id,display_name,role) values($1,$2,'A','manager')",[uuid(3),uuid(10)]);
+  await as(db,1);
+  const batch=await issue(db,20,2);
+  const job=await one(db,"select public.glass_release_factory_job($1,$2)",[uuid(20),date]);
+  const manual=async value=>{
+    await db.exec("reset role");
+    await db.query("update public.glass_orders set collected_pieces=$1 where id=$2",[value,uuid(20)]);
+    await db.query("update public.glass_order_rows set received_quantity=$1 where id=$2",[value,uuid(30)]);
+  };
+  await manual(0);
+  await as(db,3);
+  for (const [i,state] of ["acknowledged","production","ready"].entries()) await one(db,"select public.glass_factory_update_job($1,$2,$3)",[job.id,i+1,state]);
+  const codes=batch.labels.map(l=>l.code);
+  await dispatch(db,80,codes);
+  await manual(1);
+  await as(db,1);
+  await assert.rejects(receive(db,81,codes.map(received)),/GLASS_MANUAL_RECEIPT_LIMIT/);
+  assert.equal((await one(db,"select public.glass_sync_delta(0)")).logistics[0].tracked,false);
+  await receive(db,82,[received(codes[1])]);
+  await assert.rejects(manual(0),/GLASS_USE_SCAN_RECEIVING/);
+  await assert.rejects(db.query("update public.glass_order_rows set received_quantity=0 where id=$1",[uuid(30)]),/GLASS_USE_SCAN_RECEIVING/);
+  assert.equal(Number(await one(db,"select collected_pieces from public.glass_orders where id=$1",[uuid(20)])),2);
 });
 
 for (const type of ["text","uuid"]) test(`${type}: mixed dispatch, split arrivals, duplicate retry, damaged piece and legacy receipts`, async (t) => {
@@ -302,15 +419,22 @@ test("two independent PostgreSQL sessions cannot dispatch or receive the same pi
   await first.connect();
   await second.connect();
   try {
-    await fixture("uuid",{exec:(sql) => first.query(sql),query:(sql,args) => first.query(sql,args)});
+    await fixture("uuid",{exec:(sql) => first.query(sql),query:(sql,args) => first.query(sql,args)},true);
+    await first.query("insert into app_private.glass_factory_members(auth_user_id,supplier_id,display_name,role) values($1,$2,'A','manager')",[uuid(3),uuid(10)]);
     const clients = [first,second].map((client) => ({exec:(sql) => client.query(sql),query:(sql,args) => client.query(sql,args)}));
     await as(clients[0],2);
     await as(clients[1],2);
     const batch = await issue(clients[0],20,2);
     const codes = batch.labels.map((piece) => piece.code);
+    const job=await one(clients[0],"select public.glass_release_factory_job($1,$2)",[uuid(20),date]);
+    for(const client of clients) await as(client,3);
+    const bill=await one(clients[0],"select public.glass_hgad_pricing($1)",[job.id]);
+    assert.equal(bill.lines[0].quantity,2);
+    for(const [i,state] of ["acknowledged","production","ready"].entries()) await one(clients[0],"select public.glass_factory_update_job($1,$2,$3)",[job.id,i+1,state]);
     const dispatches = await Promise.allSettled(clients.map((client,index) => dispatch(client,99 + index,codes)));
     assert.equal(dispatches.filter((result) => result.status === "fulfilled").length,1);
     assert.match(dispatches.find((result) => result.status === "rejected").reason.message,/GLASS_LOAD_CONFLICT/);
+    for(const client of clients) await as(client,2);
     const results = await Promise.allSettled(clients.map((client,index) => receive(client,105 + index,codes.map(received))));
     assert.equal(results.filter((result) => result.status === "fulfilled").length,1);
     assert.match(results.find((result) => result.status === "rejected").reason.message,/GLASS_RECEIVE_CONFLICT/);

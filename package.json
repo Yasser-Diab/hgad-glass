@@ -1,6 +1,6 @@
 {
   "name": "yd-glass-manager",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Glass Orders, Suppliers & Manufacturing",
   "author": "Yasser Diab",
   "private": true,
@@ -41,6 +41,7 @@
     "jsbarcode": "3.12.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.561.0",
+    "pdf-lib": "1.17.1",
     "qrcode": "^1.5.4",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
