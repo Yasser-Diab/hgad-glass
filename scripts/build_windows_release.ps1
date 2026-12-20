@@ -1,10 +1,13 @@
+param([switch]$Supply)
+
 $ErrorActionPreference = "Stop"
 
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $version = (Get-Content -Raw -LiteralPath (Join-Path $root "package.json") | ConvertFrom-Json).version
-$installerName = "YD-Glass-Manager-Setup-$version.exe"
-$projectOutput = Join-Path $root "dist-installer\v$version"
-$stagingRoot = Join-Path $env:LOCALAPPDATA "YDGlassManager\windows-package\v$version-$(Get-Date -Format 'yyyyMMdd-HHmmssfff')"
+$product = if ($Supply) { "Supply" } else { "Manager" }
+$installerName = "YD-Glass-$product-Setup-$version.exe"
+$projectOutput = if ($Supply) { Join-Path $root "dist-installer-factory" } else { Join-Path $root "dist-installer\v$version" }
+$stagingRoot = Join-Path $env:LOCALAPPDATA "YDGlass$product\windows-package\v$version-$(Get-Date -Format 'yyyyMMdd-HHmmssfff')"
 
 function Assert-WorkspaceChild {
   param(
@@ -24,7 +27,13 @@ New-Item -ItemType Directory -Force -Path $stagingRoot | Out-Null
 
 Push-Location $root
 try {
-  & npx electron-builder --win nsis "--config.directories.output=$stagingRoot"
+  if ($Supply) {
+    # Keep Supply's standalone manifest separate from Manager's package.json build settings.
+    $env:YD_SUPPLY_PACKAGE_DIR = $stagingRoot
+    & npx electron-builder --config electron/factory-builder.yml --win nsis
+  } else {
+    & npx electron-builder --win nsis "--config.directories.output=$stagingRoot"
+  }
   if ($LASTEXITCODE -ne 0) {
     throw "electron-builder failed with exit code $LASTEXITCODE"
   }

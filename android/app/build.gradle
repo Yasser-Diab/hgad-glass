@@ -1,5 +1,7 @@
 apply plugin: 'com.android.application'
 
+def ydAppVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+
 def ydReleaseStoreFile = System.getenv("YD_RELEASE_STORE_FILE") ?: project.findProperty("YD_RELEASE_STORE_FILE")
 def ydReleaseStorePassword = System.getenv("YD_RELEASE_STORE_PASSWORD") ?: project.findProperty("YD_RELEASE_STORE_PASSWORD")
 def ydReleaseKeyAlias = System.getenv("YD_RELEASE_KEY_ALIAS") ?: project.findProperty("YD_RELEASE_KEY_ALIAS")
@@ -18,8 +20,8 @@ android {
         applicationId "com.hgad.glassorders"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 17
-        versionName "0.1.16"
+        versionCode 19
+        versionName ydAppVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -46,6 +48,12 @@ android {
             ]
             buildConfigField "String", "APP_VARIANT", "\"status\""
         }
+        supply {
+            dimension "mode"
+            applicationId "com.hgad.glasssupply"
+            manifestPlaceholders = [appName: "Y.D Glass Supply", activityTitle: "Y.D Glass Supply"]
+            buildConfigField "String", "APP_VARIANT", "\"supply\""
+        }
     }
     signingConfigs {
         release {
@@ -66,6 +74,12 @@ android {
     }
     buildFeatures {
         buildConfig true
+    }
+    sourceSets {
+        def isolatedAssets = project.findProperty('ydVariantAssets')
+        if (isolatedAssets) {
+            main.assets.srcDirs = [file(isolatedAssets)]
+        }
     }
 }
 

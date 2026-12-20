@@ -55,6 +55,14 @@ test("notes editing resolves rows from the live draft before focusing the input"
   assert.match(entrySource, /\["mode", "quantity", "rowCode", "notes"\]\.includes\(column\)/);
 });
 
+test("delayed app focus recovery yields to a cell already selected or being edited", () => {
+  const settle = sourceSection("function settleAppFocus(", "function confirmEntryReplace(");
+  const restore = sourceSection("function restoreRendererInputFocus(", "function logFocusDiagnostics(");
+  assert.match(settle,/preserveActiveInput:\s*true/);
+  assert.match(restore,/canKeepFocus\s*=\s*\(\) =>[\s\S]*isEditableDomTarget[\s\S]*contains\("table-scroll"\)/);
+  assert.match(restore,/function focusAttempt[\s\S]*if \(preserveActiveInput && canKeepFocus\(\)\) return;/);
+});
+
 test("normal typing, native caret keys, paste, and composition are not hijacked", () => {
   const keyHandler = sourceSection("function handleTableKeyDown(", "function handleTablePaste(");
   const pasteHandler = sourceSection("function handleTablePaste(", "function rejectInvalidOrder(");

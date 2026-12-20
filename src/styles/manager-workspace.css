@@ -1,0 +1,149 @@
+:root .app-shell.glass-manager-shell { grid-template-columns: minmax(0,1fr); }
+:root .glass-manager-shell > .workspace {
+  --glass-card-bg: color-mix(in srgb,var(--surface) 88%,var(--surface-2) 12%);
+  padding: 12px 20px 6px;
+  gap: 10px;
+}
+:root .glass-manager-shell .topbar { flex: none; min-height: 0; margin: 0; padding: 0 0 9px; gap: 12px; border-block-end: 1px solid var(--line); }
+.glass-top-identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.glass-top-identity img { width: 40px; height: 40px; object-fit: contain; flex: none; }
+.glass-manager-shell .topbar h1 { font-size: 22px; line-height: 1.22; color: var(--body-font-color); }
+.glass-connection { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.glass-connection::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #d68f44; }
+.glass-connection[data-online="true"]::before { background: #2aab85; }
+.glass-manager-shell .top-actions { gap: 5px; flex-wrap: nowrap; }
+.glass-account-name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; margin-inline-end: 7px; }
+.glass-manager-shell .top-actions button.icon-button { inline-size: 34px; block-size: 34px; min-inline-size: 34px; min-block-size: 34px; padding: 0; }
+.glass-manager-shell .top-actions .top-new-order { min-block-size: 34px; }
+.glass-manager-shell .workspace > .stack > .panel:first-child,
+.glass-manager-shell .workspace > .panel > .panel-head { position: static; }
+.glass-manager-shell .workspace .panel { min-width: 0; }
+.glass-manager-shell .glass-taskbar { margin-block-start: 0; padding-block-start: 3px; }
+.glass-taskbar-version { color: var(--muted); white-space: nowrap; }
+.glass-desktop { gap: 22px; padding: 16px 0 0; max-inline-size: 1280px; width: 100%; margin-inline: auto; }
+.glass-desktop-group h3 { font-size: 15px; font-weight: 650; color: var(--body-font-color); }
+.glass-desktop-tiles { gap: 10px; }
+.glass-desktop-tile { background: var(--glass-card-bg); }
+.glass-desktop-tile > button { gap: 14px; min-block-size: 84px; padding: 12px; transition: background-color .15s; }
+.glass-desktop-tile > button:hover { background: color-mix(in srgb,var(--gold) 8%,var(--glass-card-bg)); }
+.glass-tile-glyph { display: grid; place-items: center; inline-size: 44px; block-size: 44px; border-radius: 7px; flex: none; background: color-mix(in srgb,var(--gold) 14%,var(--surface)); }
+.glass-desktop-tile[data-tile="entry"] .glass-tile-glyph, .glass-desktop-tile[data-tile="receiving"] .glass-tile-glyph { background: color-mix(in srgb,#279a80 20%,var(--surface)); }
+.glass-tile-label { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.glass-desktop .glass-tile-label strong { font-size: 16px; }
+@media(min-width:1024px) {
+  .glass-desktop-group:first-child .glass-desktop-tiles { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .glass-desktop-group:not(:first-child) .glass-desktop-tiles { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+.glass-desktop-tile[data-tile=library] .glass-tile-glyph {background:color-mix(in srgb,#3182b8 20%,var(--surface));}
+.glass-desktop-tile[data-tile=library] .glass-tile-glyph svg:first-child {color:var(--blue);}
+.glass-desktop-tile:is([data-tile=entry],[data-tile=receiving]) .glass-tile-glyph svg:first-child {color:var(--green);}
+.glass-desktop-tile > button:focus-visible {outline:2px solid var(--focus-ring);outline-offset:-2px;}
+.glass-tile-label small { color: var(--muted); font-size: 12px; }
+.glass-desktop-arrange { justify-self: end; display: flex; gap: 6px; }
+.glass-records { min-height: 0; overflow: auto; display: grid; align-content: start; gap: 14px; padding: 2px; flex: 1; }
+.glass-record-tools, .glass-record-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.glass-record-tools > .search { flex: 1 1 200px; max-width: 540px; }
+.glass-record-heading { padding-block: 7px; border-block-end: 1px solid var(--line); }
+.glass-record-heading h2, .glass-record-heading h3 { font-size: 19px; margin: 0; overflow-wrap: anywhere; }
+.glass-record-heading > div > span { color: var(--muted); font-size: 13px; }
+.glass-record-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,265px),1fr)); align-items: start; gap: 10px; }
+.glass-party-card, .glass-order-card { min-width: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--glass-card-bg); }
+.glass-party-card { width: 100%; display: flex; align-items: center; gap: 11px; min-height: 65px; padding: 10px; text-align: start; white-space: normal; }
+.glass-party-card[aria-pressed="true"] { border-color: var(--gold); background: color-mix(in srgb,var(--gold) 9%,var(--glass-card-bg)); }
+.glass-party-card > span { display: grid; flex: 1; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.glass-party-card small { color: var(--muted); }
+.glass-party-card svg, .glass-record-heading > svg { flex: none; color: var(--gold-2); }
+.glass-order-card { display: grid; gap: 8px; padding: 12px; }
+.glass-order-card header, .glass-order-card footer, .glass-document-links { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.glass-order-card header { justify-content: space-between; }
+.glass-order-card h3 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.glass-order-card dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; margin: 0; }
+.glass-order-card :is(dt,dd) { margin: 0; overflow-wrap: anywhere; }
+.glass-order-card dt { font-size: 12px; color: var(--muted); }
+.glass-order-card footer { border-block-start: 1px solid var(--line); padding-top: 8px; }
+.glass-order-card footer button, .glass-document-links button { inline-size: 32px; min-inline-size: 32px; min-block-size: 32px; padding: 0; }
+.glass-inline-link { display: inline; border: 0; background: transparent; border-radius: 4px; color: inherit; padding: 1px 0; min-height: 0; text-align: start; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: .21em; white-space: normal; overflow-wrap: anywhere; }
+.glass-inline-link:not(:disabled):hover { text-decoration-color: currentColor; color: var(--gold-2); background: transparent; }
+.glass-more-records { justify-self: start; margin-block: 8px; }
+.supplier-account-detail { margin-block-start: 14px; }
+.glass-manager-shell .supplier-statement-workbench .panel-head { margin: 0; }
+.glass-manager-shell .supplier-statement-workbench:has(.supplier-statement-controls) .panel-head { margin-block-end: 10px; }
+.supplier-account-balances { display: flex; flex-wrap: wrap; gap: 10px 20px; margin: 0; margin-inline-start: auto; }
+.supplier-account-balances dt { color: var(--muted); font-size: 12px; }
+.supplier-account-balances dd { margin: 0; font-weight: 700; }
+.supplier-account-detail .supplier-branches { grid-template-columns: minmax(0,1fr); padding: 0; }
+.supplier-account-detail .supplier-tree-actions { padding: 8px 0; }
+.supplier-account-detail .supplier-order-row { border: 1px solid var(--line); border-left: 3px solid var(--row-tone,var(--line)); border-radius: 7px; margin-block: 5px; }
+.supplier-account-detail .supplier-order-row--delivered { --row-tone: #269577; }
+.supplier-account-detail .supplier-order-row--ordered { --row-tone: #b98130; }
+.supplier-account-detail .supplier-order-row--zero-cost { --row-tone: #c56161; }
+.supplier-account-detail .supplier-order-row--in-progress { --row-tone: #5489b8; }
+.supplier-page .record-tools,.report-collection { margin-block:12px; }
+.supplier-branches[data-view=cards] .supplier-order-collection,.supplier-branches[data-view=cards] section:has(.payment-row) {
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,315px),1fr)); gap:12px; padding:10px;
+}
+.supplier-branches[data-view=cards] section:has(.payment-row) h3 { grid-column:1/-1; }
+.supplier-account-detail .supplier-branches[data-view=cards] :is(.supplier-order-row,.payment-row) {
+  display:grid; min-width:0; width:auto; margin:0; padding:12px; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-areas:none; background:var(--surface); border-radius:8px;
+}
+.supplier-account-detail .supplier-branches[data-view=cards] .payment-row { border:1px solid var(--line); }
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-branch-row > * {
+  grid-area:auto; border:none; padding:0; min-width:0; min-height:0; white-space:normal; overflow-wrap:anywhere;
+}
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-order-cell { display:grid; gap:3px; align-content:start; justify-items:start; }
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-order-cell>small { display:block; color:var(--muted); font-size:12px; }
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-order-row .supplier-order-customer-project {grid-column:1/-1; font-weight:700;}
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-row-actions {justify-content:start;}
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-branch-row :is(strong,span) {min-height:0; max-width:100%;}
+.supplier-account-detail .supplier-branches[data-view=cards] .supplier-order-cost { display:grid; gap:4px; text-align:start; }
+.report-collection article header {display:flex; justify-content:space-between; align-items:center; gap:10px;}
+.report-collection summary { cursor:pointer; padding-block:10px; border-block-start:1px solid var(--line); font-size:14px; }
+.report-collection details button {margin:4px; font-size:13px;}
+.manufacturing-order-picker .record-tools label { flex:auto; }
+.manufacturing-order-picker .record-tools label select { flex:auto; }
+.glass-manager-shell .order-pick-list[data-view=list] .order-pick-select { padding:5px; display:flex; flex-wrap:wrap; font-size:13px; gap:6px; }
+.supplier-account-detail .supplier-row-actions { flex-wrap: wrap; }
+.glass-manager-shell .manufacturing-panel { overflow: auto; }
+.glass-manager-shell .manufacturing-layout { display: grid; direction: rtl; grid-template-areas: "sidebar main"; grid-template-columns: minmax(190px,245px) minmax(0,1fr); align-items: start; gap: 12px; height: auto; min-height: 0; overflow: visible; }
+.glass-manager-shell .manufacturing-sidebar { min-height: 0; display: block; padding: 0; }
+.manufacturing-order-picker { display: grid; gap: 7px; }
+.glass-manager-shell .order-pick-list { display: grid; grid-template-columns: minmax(0,1fr); grid-auto-rows: max-content; max-height: min(56vh,560px); min-height: 0; overflow: auto; gap: 5px; padding: 1px; }
+.glass-manager-shell .order-pick-item { border-radius: 7px; background: var(--glass-card-bg); min-height: 0; }
+.glass-manager-shell .order-pick-select { display: grid; align-content: center; justify-items: start; gap: 2px; padding: 7px 9px; min-width: 0; text-align: start; }
+.glass-manager-shell .order-pick-select :is(span,small,strong) { white-space: normal; overflow-wrap: anywhere; max-inline-size: 100%; }
+.glass-manager-shell .order-pick-edit { min-width: 33px; padding: 0; }
+.manufacturing-picker-toggle { display: none; }
+.glass-manager-shell .manufacturing-main { min-width: 0; display: grid; align-content: start; gap: 8px; }
+.glass-manager-shell .ticket-settings-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,110px),1fr)); gap: 8px; }
+.glass-manager-shell .selected-order-strip { grid-template-columns: minmax(0,2fr) minmax(0,1fr) auto auto; }
+.glass-manager-shell .ticket-preview-scroll { min-height: 0; max-height: none; overflow: visible; padding: 10px; }
+.glass-manager-shell .ticket-preview-scroll .ticket-sheet { row-gap: 14px; }
+.glass-manager-shell .ticket-preview-scroll .ticket-card { border-radius: 3px; box-shadow: 0 3px 9px #0002; }
+.glass-manager-shell .ticket-preview-scroll:has(.ticket-card) { background: color-mix(in srgb,var(--surface) 88%,var(--muted)); }
+
+@media (max-width: 720px) {
+  :root .glass-manager-shell > .workspace { padding: 7px 9px 4px; gap: 7px; }
+  .glass-account-name, .glass-taskbar-version { display: none; }
+  .glass-top-identity { gap: 5px; }
+  .glass-top-identity img { width: 32px; height: 32px; }
+  .glass-manager-shell .topbar h1 { font-size: 17px; }
+  :root .glass-manager-shell .topbar { gap: 5px; padding-block-end: 5px; }
+  .glass-manager-shell .top-actions button.icon-button { inline-size: 30px; min-inline-size: 30px; }
+  .glass-desktop { gap: 14px; padding-block-start: 7px; }
+  .glass-desktop-tile > button { min-height: 66px; padding: 7px; gap: 7px; }
+  .glass-tile-glyph { width: 32px; height: 32px; }
+  .glass-tile-glyph svg { width: 18px; height: 18px; }
+  .glass-desktop .glass-tile-label strong { font-size: 13px; }
+  .glass-tile-label small { font-size: 11px; }
+  .glass-manager-shell .manufacturing-layout { grid-template-areas: "sidebar" "main"; grid-template-columns: minmax(0,1fr); }
+  .manufacturing-picker-toggle { display: flex; width: 100%; justify-content: space-between; }
+  .manufacturing-sidebar:not(.is-open) .manufacturing-order-picker { display: none; }
+  .glass-manager-shell .order-pick-list { max-height: 32dvh; }
+  .glass-manager-shell .selected-order-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 430px) {
+  .glass-manager-shell .top-actions .top-new-order span { display: none; }
+  .glass-manager-shell .top-actions .top-new-order { padding-inline: 7px; }
+  .supplier-account-balances { margin-inline-start: 0; }
+}

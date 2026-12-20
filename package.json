@@ -1,6 +1,6 @@
 {
   "name": "yd-glass-manager",
-  "version": "0.1.16",
+  "version": "0.1.18",
   "description": "Glass Orders, Suppliers & Manufacturing",
   "author": "Yasser Diab",
   "private": true,
@@ -11,6 +11,9 @@
     "local:server": "node server/index.mjs",
     "build:web": "vite build --mode full --emptyOutDir --outDir dist",
     "build:status": "vite build --mode status --emptyOutDir --outDir dist-status",
+    "dev:factory": "vite --mode full --host 127.0.0.1 --port 5176 --open /factory.html",
+    "build:factory": "vite build --mode factory --emptyOutDir --outDir dist-factory",
+    "dist:factory": "npm run build:factory && powershell -ExecutionPolicy Bypass -File scripts/build_windows_release.ps1 -Supply",
     "dist:win": "npm run build:web && powershell -ExecutionPolicy Bypass -File scripts/build_windows_release.ps1",
     "android:add": "cap add android",
     "android:sync": "npm run build:web && cap sync android",
@@ -21,7 +24,7 @@
     "brand:assets": "electron scripts/generate_brand_assets.cjs",
     "test": "node --test tests/*.test.mjs",
     "release:prepare": "powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1",
-    "package:release": "npm run dist:win && npm run android:release && npm run release:prepare"
+    "package:release": "npm run dist:win && npm run dist:factory && npm run android:release && npm run release:prepare"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
@@ -30,9 +33,12 @@
     "@capacitor/share": "^7.0.4",
     "@electric-sql/pglite": "^0.5.4",
     "@supabase/supabase-js": "^2.110.0",
+    "@zxing/browser": "0.2.1",
+    "@zxing/library": "0.23.0",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "html2canvas": "^1.4.1",
+    "jsbarcode": "3.12.3",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.561.0",
     "qrcode": "^1.5.4",
@@ -82,17 +88,8 @@
         "from": "telegram_excel_bot",
         "to": "telegram_excel_bot",
         "filter": [
-          "Cairo-Regular.ttf",
-          "طلب شراء زجاج.xlsm"
+          "Cairo-Regular.ttf"
         ]
-      },
-      {
-        "from": "telegram_excel_bot/.env",
-        "to": "telegram_excel_bot/.env"
-      },
-      {
-        "from": "telegram_excel_bot/طلب شراء زجاج.xlsm",
-        "to": "طلب شراء زجاج.xlsm"
       },
       {
         "from": "node_modules",

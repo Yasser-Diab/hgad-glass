@@ -104,13 +104,14 @@ function Invoke-NpmScript {
 }
 
 function Invoke-Gradle {
-  param([Parameter(Mandatory = $true)][string]$TaskName)
+  param([Parameter(Mandatory = $true)][string]$TaskName, [Parameter(Mandatory = $true)][string]$Flavor)
+  $assets = & (Join-Path $PSScriptRoot 'stage_android_variant_assets.ps1') -Flavor $Flavor
   Push-Location $androidDir
   try {
     if (!(Test-Path ".\gradlew.bat")) {
       throw "gradlew.bat was not found in android directory."
     }
-    & .\gradlew.bat "--no-daemon" "-Dorg.gradle.vfs.watch=false" $TaskName
+    & .\gradlew.bat "--no-daemon" "-Dorg.gradle.vfs.watch=false" "-PydVariantAssets=$assets" $TaskName
     if ($LASTEXITCODE -ne 0) {
       throw "Gradle task $TaskName failed with exit code $LASTEXITCODE"
     }
@@ -188,7 +189,7 @@ try {
 } finally {
   Pop-Location
 }
-Invoke-Gradle "assembleFullRelease"
+Invoke-Gradle "assembleFullRelease" "full"
 Copy-Apk "full" "YDGlassManager-Full-$version.apk"
 
 Invoke-NpmScript "build:status"
@@ -201,8 +202,12 @@ try {
 } finally {
   Pop-Location
 }
-Invoke-Gradle "assembleStatusRelease"
+Invoke-Gradle "assembleStatusRelease" "status"
 Copy-Apk "status" "YDGlassManager-OrderStatus-$version.apk"
+
+Invoke-NpmScript "build:factory"
+Invoke-Gradle "assembleSupplyRelease" "supply"
+Copy-Apk "supply" "YDGlassSupply-$version.apk"
 
 # Leave the checked-out Android project with the full application assets after
 # producing the status APK. The status flavor is built sequentially from its

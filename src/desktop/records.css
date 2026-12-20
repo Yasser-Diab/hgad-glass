@@ -1,0 +1,100 @@
+.record-tools, .record-tools>label, .record-tools>[role=group], .record-paging {
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;
+}
+.record-tools { gap:8px; }
+.record-tools>label, .record-tools>[role=group] {
+  padding:2px; background:var(--surface-2); border:1px solid var(--line); border-radius:7px;
+  flex-wrap:nowrap; max-width:100%; color:var(--muted); gap:2px;
+}
+.record-tools>label>svg { flex:none; margin-inline:6px 2px; }
+:root .record-tools label select { border:none; background:transparent; min-width:0; width:auto; font-weight:600; color:var(--body-font-color); font-size:13px; height:31px; min-height:31px; padding:0 4px; }
+:root .record-tools select option { background:var(--surface); color:var(--body-font-color); }
+:root :is(.record-tools>[role=group],.record-paging)>button { min-height:31px; width:34px; padding:0; border:0; border-radius:5px; background:transparent; color:var(--muted); }
+:root .record-tools button[aria-pressed=true],:root .record-tools button:hover,:root .record-paging button:not(:disabled) { background:var(--surface); color:var(--gold-2); box-shadow:0 1px 4px #0002; }
+.record-paging { justify-content:center; padding:6px; font-size:13px; color:var(--muted); }
+.record-tools>input { flex:1 1 165px; min-width:0; }
+.record-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); align-content:start; }
+.record-grid[data-view=list], .glass-records[data-view=list] .glass-record-grid, .supplier-account-grid[data-view=list] {grid-template-columns:minmax(0,1fr); gap:6px;}
+.record-grid>article {min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:15px; }
+.record-grid>article:hover { border-color:color-mix(in srgb,var(--line) 53%,var(--muted)); }
+.record-grid>article:focus-within { border-color:var(--gold); }
+.order-collection,.order-feed { min-width:0; }
+.settings-stack.settings-sections {align-content:start;grid-template-columns:minmax(0,1fr);}
+.settings-sections>section[hidden] {display:none !important;}
+.settings-directory>button {display:flex; align-items:center; justify-content:flex-start; gap:12px; padding:14px; min-height:78px; text-align:start; white-space:normal;}
+.settings-directory>button svg:first-child {color:var(--gold-2);}
+.settings-directory>button svg:last-child {margin-inline-start:auto; color:var(--muted);}
+.settings-directory[data-view=list]>button {min-height:44px; padding-block:8px;}
+.status-order-list[data-view=cards] {grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:start;}
+.status-order-list[data-view=list] .status-order-card:not(.selected) {gap:6px;padding:9px;box-shadow:none;}
+.status-order-list[data-view=list] .status-order-card:not(.selected)>:not(.status-card-title,.status-readonly-grid,.shipment-progress,.status-card-actions) { display:none; }
+.status-order-list[data-view=list] .status-order-card:not(.selected) .status-readonly-grid {display:flex;flex-wrap:wrap;gap:4px 12px;}
+.status-order-list[data-view=list] .status-order-card:not(.selected) .status-readonly-grid div {padding:0;display:flex;gap:5px;border:0;background:none;align-items:baseline;}
+.status-order-list[data-view=list] .status-order-card:not(.selected) .status-readonly-grid div:nth-child(n+7):not(:last-child) {display:none;}
+.status-app-shell .status-workspace-filters .record-tools {margin-block:8px;}
+.dashboard-collection .mini-order-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;min-width:0;gap:8px;padding:14px;border:1px solid var(--line);border-radius:8px;}
+.dashboard-collection .mini-order-row>* { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.scan-groups[data-view=cards] {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,600px),1fr));gap:12px;align-items:start;}
+.scan-groups[data-view=list] .scan-group { border-inline:none; border-radius:0; }
+.scan-groups[data-view=list] .scan-row {padding-block:4px;}
+.order-feed { overflow:auto; max-height:clamp(360px,62dvh,1000px); padding-inline-end:4px; container-type:inline-size; }
+.library-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,355px),1fr)); align-items:start; }
+.library-order {
+  display:grid; align-items:center; gap:9px 10px; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+  grid-template-areas:"top top" "buyer buyer" "supplier supplier" "volume volume" "label permit" "state state" "receipt receipt" "cost cost" "glass glass" "tools tools";
+  font-size:14px; line-height:1.5; box-shadow:0 2px 4px #00000008;
+}
+.library-order>* { min-width:0; overflow-wrap:anywhere; }
+.library-order>header,.library-order .collection-control,.library-order .payable,.library-order .status-actions {display:flex; flex-flow:row wrap; align-items:center; gap:6px; justify-content:space-between;}
+.library-order>header { grid-area:top; padding-block-end:9px; border-bottom:1px solid var(--line); }
+.library-order>header strong { color:var(--gold-2); font-size:16px; font-variant-numeric:tabular-nums; }
+.library-order time,.order-volume,.permit-label,.library-order .order-supplier,.library-order summary { color:var(--muted); font-size:13px; }
+.library-order .order-buyer {grid-area:buyer;font-weight:700;font-size:16px;}
+.library-order .order-supplier {grid-area:supplier;}
+.library-order .glass-inline-link { max-width:100%; text-align:start; white-space:normal; overflow-wrap:anywhere; }
+.order-volume { grid-area:volume; }
+.permit-label {grid-area:label;}
+.library-order>.status-document-input {grid-area:permit;}
+.library-order>select {grid-area:state;}
+:root .library-order :is(input,select) { width:100%; min-width:0; min-height:35px; height:35px; font-size:14px; padding:3px 9px; border-radius:6px; border:1px solid var(--line); background:var(--surface-2); }
+.library-order .collection-control {grid-area:receipt; font-size:13px; padding:0; }
+:root .library-order .collection-control>input {width:74px;}
+.library-order .payable {grid-area:cost;}
+.library-glass {grid-area:glass;}
+.library-glass summary { cursor:pointer; padding:3px 0; }
+.library-order .status-actions {grid-area:tools;justify-content:flex-start; gap:4px; border-top:1px solid var(--line); padding-block-start:9px;}
+:root .library-order .status-actions button { color:inherit; background:transparent; border:1px solid var(--line); width:32px; min-width:32px; height:32px; min-height:32px; padding:0; border-radius:6px; }
+:root .library-order .status-actions button:hover { background:var(--surface-2); color:var(--gold-2); }
+:root .library-order .status-actions button.danger {margin-inline-start:auto;color:var(--danger);}
+:root .library-order.selected {border-color:var(--gold);}
+.orders-status-stack .record-paging { margin-inline-end:auto; padding:0; }
+@container (min-width:710px) {
+  .library-grid[data-view=list]>.library-order {
+    grid-template-columns:minmax(180px,1.1fr) minmax(96px,.55fr) minmax(140px,.85fr) minmax(190px,1fr);
+    grid-template-areas:"top top state receipt" "buyer label permit volume" "supplier cost cost glass" "tools tools tools tools";
+    padding:12px 16px; gap:6px 15px;
+  }
+  .library-grid[data-view=list] .library-order header {padding:0; border:none;}
+}
+.glass-record-tools:has(.record-tools) { flex-wrap:wrap; }
+.glass-records[data-view=list] .glass-party-card { min-height:56px; padding-block:8px; }
+@media(min-width:940px) {
+  .glass-records[data-view=list] .glass-order-card {display:grid; grid-template-columns:1fr 1.6fr;gap:6px 15px;}
+  .glass-records[data-view=list] .glass-order-card dl {display:flex;flex-wrap:wrap;gap:12px;}
+}
+@media(max-width:759px) {
+  :root .record-tools {gap:5px;}
+  :root .record-tools>label {min-width:0;flex:1 1 100px;}
+  :root .record-tools>label>select {width:100%;font-size:12px;}
+  :root .record-tools>label>svg {display:none;}
+  :root .record-tools>.record-paging {flex-basis:100%;}
+  :root .record-tools>input {flex-basis:100%;}
+  .order-feed {max-height:none;overflow:visible;}
+  .record-grid>article.library-order {padding:12px;}
+  :root .library-order .status-actions {display:grid;grid-template-columns:repeat(auto-fit,minmax(31px,1fr));gap:3px;}
+  :root .library-order .status-actions button {width:100%;min-width:0;min-height:38px;}
+}
+@media (pointer:coarse) {
+  :root :is(.record-tools>[role=group],.record-paging)>button {min-height:38px;width:40px;}
+  :root .record-tools label select {min-height:38px;}
+}

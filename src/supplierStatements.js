@@ -205,13 +205,13 @@ function statementCallbacks(options = {}) {
 function supplierOrders(options, callbacks) {
   return (Array.isArray(options.orders) ? options.orders : [])
     .map((order, sourceIndex) => ({ order, sourceIndex }))
-    .filter(({ order }) => belongsToSupplier(order, options.supplier) && callbacks.isPayable(order));
+    .filter(({ order }) => (options.prelinkedParty || belongsToSupplier(order, options.supplier)) && callbacks.isPayable(order));
 }
 
 function supplierPayments(options) {
   return (Array.isArray(options.payments) ? options.payments : [])
     .map((payment, sourceIndex) => ({ payment, sourceIndex }))
-    .filter(({ payment }) => belongsToSupplier(payment, options.supplier));
+    .filter(({ payment }) => options.prelinkedParty || belongsToSupplier(payment, options.supplier));
 }
 
 function sortTransactions(left, right) {
@@ -401,11 +401,12 @@ export function filterSupplierOrders({
   getOrderCost,
   isPayable,
   orderKey,
-  getSearchText
+  getSearchText,
+  prelinkedParty = false
 } = {}) {
   const callbacks = statementCallbacks({ getOrderCost, isPayable, orderKey });
   const needle = comparableText(query);
-  return supplierOrders({ supplier, orders }, callbacks)
+  return supplierOrders({ supplier, orders, prelinkedParty }, callbacks)
     .map(({ order }) => order)
     .filter((order) => {
       if (!cleanText(callbacks.orderKey(order))) return false;

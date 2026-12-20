@@ -1,0 +1,54 @@
+.window-path,.window-buttons { display:flex; align-items:center; gap:4px; min-width:0; }
+.window-path svg,.window-buttons { flex:none; }
+.window-path h1 { padding:0; margin:0; white-space:nowrap; }
+.window-path bdi { font-size:14px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.window-path h1 { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.window-path h1 button { max-width:100%; overflow:hidden; }
+.window-buttons { border-inline-start:1px solid var(--line); padding-inline-start:7px; margin-inline-start:4px; }
+:root :is(.window-path,.window-buttons) button {
+  display:inline-grid; place-items:center; padding:0; min-block-size:32px; min-inline-size:32px;
+  background:transparent; border:1px solid transparent; border-radius:6px; color:inherit; font:inherit;
+}
+:root :is(.window-path,.window-buttons) button:hover { background:var(--surface-2); border-color:var(--line); }
+:root .window-buttons button:last-child:hover { color:white; background:#bb343c; border-color:#bb343c; }
+:root .glass-manager-shell .glass-top-identity>div { min-width:0; }
+:root .glass-manager-shell .glass-top-identity .glass-connection { display:block; width:fit-content; }
+:root[data-theme] .glass-manager-shell .topbar .window-path h1 { font-size:18px; max-width:none; }
+@media screen and (min-width:760px) {
+  :root .glass-manager-shell[data-frame="normal"],:root body:has(.factory-shell[data-frame="normal"]) {
+    background:color-mix(in srgb,var(--surface-2) 62%,var(--bg));
+  }
+  :root .glass-manager-shell[data-frame="normal"]>.workspace,:root main.factory-shell[data-frame="normal"] {
+    width:min(95%,1640px); height:94dvh; min-height:0; margin:3dvh auto; border:1px solid var(--line);
+    border-radius:10px; background:var(--bg); box-shadow:0 14px 38px #0003; overflow:hidden;
+  }
+}
+@media (max-width:880px) {
+  :root .glass-manager-shell .glass-account-name,.window-path bdi,.window-path h1 + svg { display:none; }
+  .window-buttons { margin:0; padding-inline-start:3px; gap:1px; }
+}
+@media (max-width:759px) {
+  :root .glass-manager-shell[data-frame="normal"]>.workspace,:root main.factory-shell[data-frame="normal"] {
+    width:calc(100% - 8px); margin:4px; height:calc(100dvh - 8px); min-height:0;
+    border:1px solid var(--line); border-radius:7px;
+  }
+  :root .glass-manager-shell .topbar { display:flex; flex-wrap:wrap; justify-content:space-between; }
+  :root[data-theme] .glass-manager-shell .topbar .window-path h1 { font-size:16px; }
+  :root .glass-manager-shell .glass-top-identity img { display:none; }
+  :root .glass-manager-shell .top-actions { margin-inline-start:auto; }
+  :root .glass-manager-shell .top-actions .top-new-order span { display:none; }
+}
+@media (max-width:550px) {
+  :root .glass-manager-shell .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; }
+  :root .glass-manager-shell .top-actions { display:contents; }
+  :root .glass-manager-shell .top-actions>.window-buttons { grid-column:2; grid-row:1; }
+  :root .glass-manager-shell .top-actions>.window-buttons:only-child { display:flex; }
+  :root[data-theme] .glass-manager-shell .topbar:has(.window-buttons) { display:flex; flex-wrap:wrap; gap:3px; }
+  :root .glass-manager-shell .topbar:has(.window-buttons) .glass-top-identity { order:-2; width:calc(100% - 112px); }
+  :root .glass-manager-shell .topbar:has(.window-buttons) .window-buttons { order:-1; margin-inline-start:auto; display:flex; }
+  :root .glass-manager-shell .topbar .top-actions>.top-new-order,:root .glass-manager-shell .topbar .top-actions>button[title="خروج"] {display:inline-flex;}
+  :root .glass-manager-shell .topbar .top-actions>.top-new-order {margin-inline-start:auto;}
+  :root .glass-manager-shell .topbar:not(:has(.window-buttons)) .top-actions>.top-new-order {margin-inline-start:0;}
+  :root .glass-manager-shell .topbar:not(:has(.window-buttons)) .top-actions { display:flex; }
+  :root .glass-manager-shell .glass-top-identity .glass-connection { font-size:11px; }
+}

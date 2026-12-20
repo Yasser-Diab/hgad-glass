@@ -1,0 +1,46 @@
+.glass-desktop { display: grid; gap: 18px; align-content: start; overflow: auto; min-height: 0; flex: 1; padding: 2px 2px 18px; }
+.glass-desktop-controls, .glass-desktop-tile > button, .glass-tile-actions, .glass-taskbar, .glass-taskbar-tabs, .glass-task { display: flex; align-items: center; }
+.glass-desktop-controls { gap: 8px; flex-wrap: wrap; border-block-end: 1px solid var(--line); padding-block: 8px 11px; }
+.glass-desktop-controls h2 { font-size: 17px; margin: 0; margin-inline-end: auto; }
+.glass-desktop-group h3 { font-size: 15px; margin: 0 0 8px; color: var(--muted); }
+.glass-desktop-tiles { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.glass-desktop-tile { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.glass-desktop-tile > button { inline-size: 100%; min-block-size: 68px; text-align: start; background: transparent; border: 0; gap: 10px; justify-content: start; padding: 10px; white-space: normal; }
+.glass-desktop-tile > button strong { flex: 1; overflow-wrap: anywhere; font-size: 14px; }
+.glass-desktop-tile > button svg:first-child { color: var(--gold-2); flex: none; }
+.glass-desktop-tile.is-hidden { opacity: .65; }
+.glass-tile-actions { flex-wrap: wrap; gap: 4px; justify-content: end; padding: 4px; border-block-start: 1px solid var(--line); }
+.glass-tile-actions button { inline-size: 32px; min-block-size: 31px; padding: 0; }
+.glass-taskbar { flex: none; min-width: 0; gap: 6px; min-height: 46px; margin-block-start: 8px; padding: 5px 0 0; border-block-start: 1px solid var(--line); }
+.glass-taskbar > button { flex: none; min-height: 34px; padding: 4px 9px; }
+.glass-taskbar time { flex: none; color: var(--muted); font-size: 12px; }
+.glass-taskbar-tabs { min-width: 0; flex: 1; gap: 5px; overflow: auto; scrollbar-width: thin; }
+.glass-task { flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.glass-task.current, .glass-taskbar [aria-current="page"] { background: color-mix(in srgb,var(--gold) 13%,var(--surface)); }
+.glass-task button { gap: 6px; min-block-size: 31px; padding: 4px 7px; border: 0; border-radius: 0; background: transparent; font-size: 12px; }
+.glass-task .glass-close-task { inline-size: 24px; padding: 0; border-inline-start: 1px solid var(--line); }
+.glass-task i { inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--gold-2); }
+.app-shell.glass-workspace-expanded { grid-template-columns: minmax(0,1fr); }
+.app-shell.glass-workspace-expanded > .sidebar { display: none; }
+.glass-search-dialog { width: min(610px,calc(100% - 24px)); max-height: min(610px,83dvh); border: 1px solid var(--line); border-radius: 8px; padding: 0; color: var(--body-font-color); background: var(--surface); }
+.glass-search-dialog::backdrop { background: rgba(0,0,0,.56); }
+.glass-search-input { display: flex; align-items: center; gap: 8px; padding: 10px; border-block-end: 1px solid var(--line); }
+.glass-search-input input { flex: 1; min-width: 0; }
+.glass-search-input button { min-width: 33px; padding: 0; }
+.glass-search-results { max-height: min(450px,65dvh); display: grid; gap: 3px; overflow: auto; padding: 6px; }
+.glass-search-results button { justify-content: start; white-space: normal; min-width: 0; padding: 7px; text-align: start; gap: 7px; }
+.glass-search-results button svg { flex: none; }
+.glass-search-results button small { flex: 1; color: var(--muted); overflow-wrap: anywhere; }
+.glass-search-results button.current { border-color: var(--gold); background: color-mix(in srgb,var(--gold) 11%,var(--surface)); }
+.glass-search-results p { padding: 8px; }
+@media (max-width: 700px) {
+  .glass-desktop { gap: 12px; }
+  .glass-desktop-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .glass-desktop-tile > button { min-block-size: 60px; padding: 7px; gap: 5px; }
+  .glass-desktop-tile > button > svg:last-child { display: none; }
+  .glass-taskbar { gap: 4px; min-height: 40px; margin-block-start: 4px; }
+  .glass-taskbar time, .glass-taskbar-search span { display: none; }
+  .glass-task > button:first-child span { max-inline-size: 92px; overflow: hidden; text-overflow: ellipsis; }
+  .glass-search-results button { flex-wrap: wrap; }
+  .glass-search-results button small { flex-basis: 100%; padding-inline-start: 24px; }
+}

@@ -6,6 +6,7 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share as CapacitorShare } from "@capacitor/share";
 import { createClient } from "@supabase/supabase-js";
 import {
+  Barcode,
   BadgeDollarSign,
   ArrowDownToLine,
   BarChart3,
@@ -14,6 +15,8 @@ import {
   CalendarRange,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Circle,
   CloudOff,
@@ -28,6 +31,7 @@ import {
   FolderOpen,
   ImagePlus,
   KeyRound,
+  LayoutGrid,
   Layers,
   Loader2,
   LogOut,
@@ -54,6 +58,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Truck,
   Undo2,
   Redo2,
   UserPlus,
@@ -63,6 +68,7 @@ import {
 } from "lucide-react";
 import appLogo from "../icons/in-app-logo.png";
 import loadingLogo from "../icons/loading-logo.png";
+import companyTicketLogo from "../icons/hgad-company-logo.png?inline";
 import {
   RANGE_STATEMENT_MODE,
   SELECTED_ORDERS_STATEMENT_MODE,
@@ -116,9 +122,37 @@ import {
   establishSupabaseRecoverySession
 } from "./authRecovery.js";
 import { groupGlassReceiptEntries } from "./glassGrouping.js";
+import { ScanCode, ScanDesk, printLogisticsDocument, scanError } from "./logistics/ScanDesk.jsx";
+import { glassRpc, missingRpc } from "./logistics/model.js";
+import { GlassDesktop, GlassSearch, GlassTaskbar } from "./desktop/Workspace.jsx";
+import { nativeGlassPrint } from "./logistics/androidPrint.js";
+import { buildPartyRelations, documentKey, groupCustomerProjects } from "./desktop/relations.js";
+import { normalizeSearch, workspaceLayout } from "./desktop/workspace.js";
+import { Breadcrumbs, WindowButtons, useWindowFrame, WindowPathContext, useWindowDetail } from "./desktop/WindowBar.jsx";
+import { RecordPages, RecordTools, partyResults, partyFilters, partySort, sortedOrders, useRecords } from "./desktop/RecordTools.jsx";
+import {
+  TICKET_PREVIEW_BATCH,
+  normalizeTicketPreferences,
+  ticketDimensionMm,
+  ticketDimensions,
+  ticketLayerDimensions,
+  ticketLabelsByKey,
+  ticketMeasurementUnit,
+  ticketPaperSize,
+  ticketLayoutMetrics,
+  ticketLayoutStyle,
+  ticketInkLogo,
+  isPdfPrinter,
+  fitTicketCard,
+  TICKET_PRESETS,
+  ticketRegistryInventory,
+  ticketRegistryKey
+} from "./manufacturingTickets.js";
 import "./styles.css";
 import "./styles/theme-v013.css";
 import "./styles/workspaces.css";
+import "./styles/manager-workspace.css";
+import "./styles/tickets.css";
 
 const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0";
 const APP_VARIANT = import.meta.env.VITE_APP_VARIANT === "status" || import.meta.env.MODE === "status" ? "status" : "full";
@@ -212,7 +246,7 @@ const TICKET_SETTINGS_KEY = "glassOrdersTicketSettings";
 const DEFAULT_TICKET_FIELDS = {
   qrCode: true,
   pieceCode: true,
-  orderNo: false,
+  orderNo: true,
   customerName: false,
   supplierName: false,
   projectName: false,
@@ -440,12 +474,15 @@ const EXTRA_DIRECTIONS = [
   "الي الاسفل"
 ];
 const TABS = [
+  ["desktop", "سطح المكتب", LayoutGrid],
   ["dashboard", "لوحة المتابعة", BarChart3],
+  ["library", "كل الطلبات", LayoutGrid],
   ["entry", "إدخال الطلبات", Layers],
   ["orders", "حالة الطلبات", ClipboardList],
-  ["manufacturing", "تقرير تصنيع", Factory],
+  ["manufacturing", "تذاكر التصنيع", Factory],
+  ["receiving", "استلام بالمسح", PackageCheck],
   ["customers", "العملاء", UsersRound],
-  ["suppliers", "الموردين", Building2],
+  ["suppliers", "حسابات الموردين", Building2],
   ["statements", "تقارير الزجاج", FileSpreadsheet],
   ["settings", "الإعدادات", Settings]
 ];
@@ -525,10 +562,6 @@ function normalizeThicknessText(value = "") {
   return number ? `${number[0].replace(",", ".")}مم` : text;
 }
 
-function dimensionMmText(width, height) {
-  return `${Math.round(numberValue(width))} × ${Math.round(numberValue(height))} مم`;
-}
-
 function MeasurementMm({ width, height, className = "" }) {
   return (
     <span className={["measurement-mm", className].filter(Boolean).join(" ")} dir="ltr">
@@ -536,19 +569,6 @@ function MeasurementMm({ width, height, className = "" }) {
       <bdi dir="ltr">{Math.round(numberValue(width))} × {Math.round(numberValue(height))}</bdi>
     </span>
   );
-}
-
-function measurementMmHtml(width, height) {
-  return `<span class="measurement-mm" dir="ltr"><span class="measurement-unit" dir="rtl">مم</span><bdi dir="ltr">${Math.round(numberValue(width))} × ${Math.round(numberValue(height))}</bdi></span>`;
-}
-
-function arabicMixedHtml(value = "") {
-  return String(value).split(/(\d+(?:[.,]\d+)?\s*مم)/g).filter(Boolean).map((part) => {
-    const match = part.match(/^(\d+(?:[.,]\d+)?)\s*مم$/);
-    return match
-      ? `<bdi class="thickness-mm" dir="rtl"><bdi class="thickness-number" dir="ltr">${escapeHtml(match[1])}</bdi><span class="thickness-unit">مم</span></bdi>`
-      : escapeHtml(part);
-  }).join("");
 }
 
 function ArabicMixedText({ value = "" }) {
@@ -751,6 +771,8 @@ function isSupabaseSchemaCacheError(error) {
 }
 
 function friendlySaveError(error) {
+  if (error?.message === "GLASS_ALREADY_DISPATCHED") return "خرجت شحنة لهذا الطلب، لذلك لم تُغيّر المواصفات أو المورد. بقيت بيانات الإدخال دون حذف.";
+  if (error?.message === "GLASS_USE_SCAN_RECEIVING") return "هذا الطلب مرتبط بقطع مسجلة بالباركود. استخدم الاستلام بالمسح أو ألغِ الرموز غير المشحونة أولاً.";
   if (isOrderStatusConflict(error)) {
     return "تم تعديل حالة الطلب من جهاز آخر. تم تحديث البيانات بالقيمة الحالية ولم يتم استبدالها.";
   }
@@ -3123,6 +3145,7 @@ function createDraft(overrides = {}) {
     documentId: overrides.documentId || "",
     date,
     entryAt,
+    updatedAt: overrides.updatedAt || "",
     status: normalizeOrderStatus(overrides.status || "ordered"),
     statusRevision: Math.max(0, Math.trunc(numberValue(overrides.statusRevision ?? overrides.status_revision))),
     collectedPieces: numberValue(overrides.collectedPieces),
@@ -3923,15 +3946,18 @@ function refreshPreviewWithData(preview, nextData) {
   }
   if (preview.type === "supplier") {
     const statement = preview.statement || {};
+    const linked = statement.partyKey ? buildPartyRelations(nextData.suppliers,nextData.orders,"supplier",nextData.payments).groups.find((party) => party.key === statement.partyKey) : null;
     const selectedOrderIds = statement.selectedOrderIds?.length
       ? statement.selectedOrderIds
       : (statement.orders || []).map((order) => order.orderId).filter(Boolean);
     return {
       ...preview,
       statement: buildAppSupplierStatement({
-        supplier: statement.supplier,
-        orders: nextData.orders || [],
-        payments: nextData.payments || [],
+        supplier: linked || statement.supplier,
+        orders: linked?.orders || (statement.partyKey ? [] : nextData.orders || []),
+        payments: linked?.payments || (statement.partyKey ? [] : nextData.payments || []),
+        prelinkedParty: Boolean(statement.partyKey),
+        partyKey: statement.partyKey,
         mode: statement.mode,
         fromDate: statement.fromDate,
         toDate: statement.toDate,
@@ -4179,11 +4205,62 @@ async function loadSupabaseStage(label, loader) {
   }
 }
 
+function mapCloudOrders(orders, rows) {
+  const byOrder = new Map();
+  for (const row of rows || []) {
+    const item = makeRow({ id:row.id, code:row.code || drawingRowCode(row.drawing) || "",glassMode:row.glass_mode,quantity:row.quantity,
+      unitPrice:row.unit_price,supplierUnitPrice:row.supplier_unit_price,materialUnitPrice:row.material_unit_price,supplierMaterialUnitPrice:row.supplier_material_unit_price,
+      doubleGap:row.double_gap,triplexPvb:row.triplex_pvb,extraDirection:row.extra_direction,notes:row.notes || "",receivedQuantity:row.received_quantity,
+      receiptHistory:row.receipt_history,layers:row.layers,drawing:row.drawing });
+    if (!byOrder.has(row.order_id)) byOrder.set(row.order_id,[]);
+    byOrder.get(row.order_id).push(item);
+  }
+  return (orders || []).map((order) => createDraft({ id:order.id,orderNo:order.order_no,documentId:order.document_id || "",
+    date:order.issue_date || order.order_date,entryAt:order.entry_at || "",updatedAt:order.updated_at || "",status:order.status,statusRevision: order.status_revision,
+    collectedPieces:order.collected_pieces || order.collectedPieces || 0,entryMode:order.entry_mode,customerId:order.customer_id || "",customerName:order.customer_name,
+    supplierId:order.supplier_id || "",supplierName:order.supplier_name,supplierLumpSumCost:order.supplier_lump_sum_cost,project:order.project,code:order.code,notes:order.notes,
+    rows:byOrder.get(order.id) || [] }));
+}
+
+async function loadCloudRevision(client) {
+  const {data,error} = await client.from(GLASS_SYNC_STATE_TABLE).select("revision").eq("id",true).maybeSingle();
+  if (error) throw error;
+  return data?.revision ?? null;
+}
+
+async function loadCloudChanges(current) {
+  const client = getSupabaseClient();
+  if (current?.source !== "supabase" || current.cloudRevision == null) return loadData();
+  let patch;
+  try { patch = await glassRpc(client,"glass_sync_delta",{in_since:current.cloudRevision}); }
+  catch (error) { if (!missingRpc(error)) throw error; return loadData(); }
+  if (patch.full) return loadData();
+  if (Number(patch.revision) <= Number(current.cloudRevision)) return current;
+  const scopes = new Set(patch.scopes || []);
+  const next = {...current, cloudRevision:patch.revision};
+  const keys = new Set(patch.keys || []);
+  if (keys.size) next.orders = [...current.orders.filter((order) => !keys.has(order.id)),...mapCloudOrders(patch.orders,patch.rows)]
+    .sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.orderNo).localeCompare(String(a.orderNo)) || String(a.id).localeCompare(String(b.id)));
+  if (scopes.has("logistics") || keys.size) {
+    next.logistics = scopes.has("logistics") ? {} : {...current.logistics};
+    keys.forEach((key) => { delete next.logistics[key]; });
+    for (const item of patch.logistics || []) next.logistics[item.order_id] = item;
+  }
+  await Promise.all([
+    scopes.has("customers") && supabaseSelectAll(client,"customers","*",(q) => q.order("name")).then((value) => { next.customers = value; }),
+    scopes.has("suppliers") && supabaseSelectAll(client,"suppliers","*",(q) => q.order("name")).then((value) => { next.suppliers = value; }),
+    scopes.has("supplier_payments") && supabaseSelectAll(client,"supplier_payments","*",(q) => q.order("paid_at",{ascending:false})).then((value) => { next.payments = value; }),
+    scopes.has("learned_options") && supabaseSelectAll(client,"learned_options","*",(q) => q.eq("kind","double_gap")).then((value) => { next.learnedOptions = [...new Set([...value.map((item) => item.value),...GAP_DEFAULTS])]; })
+  ]);
+  return next;
+}
+
 async function loadData() {
   const localLearnedTableOptions = readLearnedTableOptions();
   const client = supabaseEnabled() ? getSupabaseClient() : null;
   if (client) {
     try {
+      const cloudRevision = await loadCloudRevision(client).catch(() => null);
       const [customers, suppliers, payments, users, integrityCounts, options] = await Promise.all([
         loadSupabaseStage("customers", () => supabaseSelectAll(client, "customers", "*", (query) => query.order("name"))),
         loadSupabaseStage("suppliers", () => supabaseSelectAll(client, "suppliers", "*", (query) => query.order("name"))),
@@ -4192,7 +4269,7 @@ async function loadData() {
         loadSupabaseStage("integrity counts", () => loadGlassDataCountsCompat(client)),
         loadSupabaseStage("learned options", () => supabaseSelectAll(client, "learned_options", "*", (query) => query.eq("kind", "double_gap")))
       ]);
-      const [orders, rows] = await Promise.all([
+      const [orders, rows, logistics] = await Promise.all([
         loadSupabaseStage("orders", () => loadAllRpcPagesCompat(client, "load_glass_orders_page", "load_glass_orders", {}, {
           expectedCount: integrityCounts?.order_count,
           concurrency: 3
@@ -4200,32 +4277,13 @@ async function loadData() {
         loadSupabaseStage("order rows", () => loadAllRpcPagesCompat(client, "load_glass_order_rows_page", "load_glass_order_rows", {}, {
           expectedCount: integrityCounts?.row_count,
           concurrency: 3
-        }))
+        })),
+        glassRpc(client,"glass_order_logistics").catch((error) => {
+          if (!missingRpc(error)) console.warn("Shipment indicators are temporarily unavailable.");
+          return [];
+        })
       ]);
       assertCompleteGlassData(orders, rows, integrityCounts);
-      const byOrder = new Map();
-      for (const row of rows || []) {
-        const item = makeRow({
-          id: row.id,
-          code: row.code || drawingRowCode(row.drawing) || "",
-          glassMode: row.glass_mode,
-          quantity: row.quantity,
-          unitPrice: row.unit_price,
-          supplierUnitPrice: row.supplier_unit_price,
-          materialUnitPrice: row.material_unit_price,
-          supplierMaterialUnitPrice: row.supplier_material_unit_price,
-          doubleGap: row.double_gap,
-          triplexPvb: row.triplex_pvb,
-          extraDirection: row.extra_direction,
-          notes: row.notes || "",
-          receivedQuantity: row.received_quantity,
-          receiptHistory: row.receipt_history,
-          layers: row.layers,
-          drawing: row.drawing
-        });
-        if (!byOrder.has(row.order_id)) byOrder.set(row.order_id, []);
-        byOrder.get(row.order_id).push(item);
-      }
       setDataSourceMode("supabase");
       return {
         customers: customers || [],
@@ -4234,29 +4292,10 @@ async function loadData() {
         users: users || [],
         learnedOptions: [...new Set([...(options || []).map((option) => option.value), ...GAP_DEFAULTS])],
         learnedTableOptions: localLearnedTableOptions,
+        logistics: Object.fromEntries((logistics || []).map((item) => [item.order_id,item])),
         source: "supabase",
-        orders: (orders || []).map((order) =>
-          createDraft({
-            id: order.id,
-            orderNo: order.order_no,
-            documentId: order.document_id || "",
-            date: order.issue_date || order.order_date,
-            entryAt: order.entry_at || "",
-            status: order.status,
-            statusRevision: order.status_revision,
-            collectedPieces: order.collected_pieces || order.collectedPieces || 0,
-            entryMode: order.entry_mode,
-            customerId: order.customer_id || "",
-            customerName: order.customer_name,
-            supplierId: order.supplier_id || "",
-            supplierName: order.supplier_name,
-            supplierLumpSumCost: order.supplier_lump_sum_cost,
-            project: order.project,
-            code: order.code,
-            notes: order.notes,
-            rows: byOrder.get(order.id) || []
-          })
-        )
+        cloudRevision,
+        orders: mapCloudOrders(orders,rows)
       };
     } catch (error) {
       console.warn(maskSensitiveText(`Supabase load failed: ${safeErrorMessage(error)}`));
@@ -4303,6 +4342,7 @@ function useSupabaseDataSync(currentUser, onRemoteChange, sessionRefreshEpoch = 
     let refreshTimer = null;
     let refreshInFlight = false;
     let knownRevision = null;
+    let requestedRevision = null;
 
     function readRevision(value) {
       return Math.max(0, Math.trunc(numberValue(value)));
@@ -4311,8 +4351,10 @@ function useSupabaseDataSync(currentUser, onRemoteChange, sessionRefreshEpoch = 
     async function refreshFromRemote() {
       if (!active || refreshInFlight || readOfflineQueue().length) return;
       refreshInFlight = true;
+      const targetRevision = requestedRevision;
       try {
-        await remoteChangeRef.current?.();
+        const refreshed = await remoteChangeRef.current?.();
+        if (active && refreshed !== false && targetRevision != null) knownRevision = Math.max(knownRevision ?? 0,targetRevision);
       } catch (error) {
         console.warn(maskSensitiveText(`Remote data refresh skipped: ${safeErrorMessage(error)}`));
       } finally {
@@ -4322,7 +4364,7 @@ function useSupabaseDataSync(currentUser, onRemoteChange, sessionRefreshEpoch = 
 
     function scheduleRemoteRefresh(revision) {
       if (revision && knownRevision !== null && revision <= knownRevision) return;
-      if (revision) knownRevision = revision;
+      if (revision) requestedRevision = Math.max(requestedRevision ?? 0,revision);
       if (refreshTimer) return;
       refreshTimer = window.setTimeout(() => {
         refreshTimer = null;
@@ -4331,15 +4373,11 @@ function useSupabaseDataSync(currentUser, onRemoteChange, sessionRefreshEpoch = 
     }
 
     async function checkRevision() {
-      const result = await client
-        .from(GLASS_SYNC_STATE_TABLE)
-        .select("revision")
-        .eq("id", true)
-        .maybeSingle();
-      if (result.error) throw result.error;
-      const revision = readRevision(result.data?.revision);
+      const value = await loadCloudRevision(client);
+      if (value == null) return;
+      const revision = readRevision(value);
       if (knownRevision === null) {
-        knownRevision = revision;
+        scheduleRemoteRefresh(revision);
         return;
       }
       if (revision > knownRevision) scheduleRemoteRefresh(revision);
@@ -5089,14 +5127,21 @@ function draftHasManualInput(draft = {}) {
     (draft.rows || []).some(rowHasManualInput);
 }
 
+function appDraftIsDirty(draft, savedMarker) {
+  return draft?.id ? !savedMarker || JSON.stringify(draft) !== savedMarker : draftHasManualInput(draft);
+}
+
 function isBlankDraft(draft = {}) {
   return !draftHasManualInput({ ...draft, id: "" });
 }
 
 function App() {
   const runtimeVersion = useRuntimeAppVersion();
-  const [activeTab, setActiveTab] = useState("dashboard");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeTab, activate] = useState("desktop");
+  const frame = useWindowFrame(activeTab);
+  const setActiveTab = (tab) => { frame.restore(); activate(tab); };
+  const shownTab = frame.minimized ? "desktop" : activeTab;
+  const [detail,setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingStage, setLoadingStage] = useState("بدء تشغيل التطبيق...");
   const [loadingSlow, setLoadingSlow] = useState(false);
@@ -5116,12 +5161,17 @@ function App() {
   const [pendingSyncCount, setPendingSyncCount] = useState(() => readOfflineQueue().length);
   const [online, setOnline] = useState(() => navigator.onLine);
   const [syncing, setSyncing] = useState(false);
-  const [clockTick, setClockTick] = useState(0);
   const [appearance, setAppearance] = useState(readAppearanceSettings);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState(null);
   const [sessionRefreshEpoch, setSessionRefreshEpoch] = useState(0);
+  const [scanSeed, setScanSeed] = useState(null);
+  const [searchOpen,setSearchOpen] = useState(false);
+  const [relatedView,setRelatedView] = useState(null);
+  const [desktopLayout,setDesktopLayout] = useState(() => workspaceLayout(null,TABS));
+  const [desktopOwner,setDesktopOwner] = useState("");
+  const workspaceAccountRef = useRef("");
   useDesktopPasswordRecovery(setPasswordRecoveryOpen, setMessage, setCurrentUser);
   useSupabaseSessionLifecycle(currentUser, {
     onPasswordRecovery: () => setPasswordRecoveryOpen(true),
@@ -5154,8 +5204,20 @@ function App() {
     setDraftSavedMarker(nextSavedMarker);
   }
 
+  async function refreshAfterLogistics() {
+    if (readOfflineQueue().length) return;
+    try {
+      const current = appStateRef.current.data;
+      const next = await loadCloudChanges(current);
+      if (!readOfflineQueue().length && appStateRef.current.data === current) replaceAppData(next);
+    } catch { /* The existing revision listener will retry. */ }
+  }
+
   useSupabaseDataSync(currentUser, async () => {
-    const next = await loadData();
+    const current = appStateRef.current.data;
+    if (current.source !== "supabase" || loading || readOfflineQueue().length) return false;
+    const next = await loadCloudChanges(current);
+    if (readOfflineQueue().length || appStateRef.current.data !== current) return false;
     replaceAppData(next);
     setPendingSyncCount(readOfflineQueue().length);
   }, sessionRefreshEpoch);
@@ -5510,6 +5572,43 @@ function App() {
   }, [currentUser, sessionRestoreChecked]);
 
   useEffect(() => {
+    const account = currentUser?.id || "";
+    workspaceAccountRef.current = "";
+    setSearchOpen(false);
+    setRelatedView(null);
+    if (!account) return;
+    let prefs;
+    try { prefs = JSON.parse(localStorage.getItem(`glass-desktop:${account}`) || "{}"); } catch { prefs = {}; }
+    setDesktopLayout(workspaceLayout(prefs,TABS));
+    setDesktopOwner(account);
+    setActiveTab("desktop");
+    workspaceAccountRef.current = account;
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser || activeTab === "desktop") return;
+    setDesktopLayout((layout) => layout.open.includes(activeTab) ? layout : { ...layout,open:[...layout.open,activeTab] });
+  }, [activeTab,currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser?.id || desktopOwner !== currentUser.id || workspaceAccountRef.current !== currentUser.id) return;
+    try { localStorage.setItem(`glass-desktop:${currentUser.id}`,JSON.stringify(desktopLayout)); } catch { /* Preferences are optional. */ }
+  }, [desktopLayout,desktopOwner,currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const openSearch = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.code !== "KeyK" || event.isComposing || document.querySelector(".modal-backdrop, .hard-delete-backdrop")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      document.activeElement?.blur?.();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown",openSearch,true);
+    return () => window.removeEventListener("keydown",openSearch,true);
+  }, [currentUser]);
+
+  useEffect(() => {
     if (!sessionRestoreChecked || !window.glassOrdersDesktop?.syncTelegramBotSession) return;
     syncDesktopTelegramSession(!!currentUser).catch((error) => {
       if (currentUser) setMessage(`تعذر تجهيز بوت Telegram. ${safeErrorMessage(error)}`);
@@ -5596,11 +5695,6 @@ function App() {
     }, 15000);
     return () => window.clearInterval(timer);
   }, [syncing]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setClockTick((value) => value + 1), 60000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     applyAppearanceSettings(appearance);
@@ -5808,7 +5902,7 @@ function App() {
         if (/^GO-\d{8}-\d{4}$/.test(current.orderNo || "")) return current;
         return { ...current, orderNo: generateOrderNo(next.orders, current.date) };
       });
-      setMessage(next.source === "local-server" ? "تم الاتصال بالبيانات المحلية." : next.source === "supabase" ? "تم الاتصال بنجاح." : "البيانات المحلية جاهزة للاستخدام.");
+      if (next.source !== "supabase") setMessage(next.source === "local-server" ? "تم الاتصال بالبيانات المحلية." : "البيانات المحلية جاهزة للاستخدام.");
     } catch (error) {
       failed = true;
       const detail = safeErrorMessage(error);
@@ -5978,13 +6072,13 @@ function App() {
   }
 
   function currentDraftDirty() {
-    if (draft.id) return !!draftSavedMarker && JSON.stringify(draft) !== draftSavedMarker;
-    return draftHasManualInput(draft);
+    return appDraftIsDirty(draft,draftSavedMarker);
   }
 
   function settleAppFocus(preferredSelector = "") {
-    window.setTimeout(() => restoreRendererInputFocus({ preferredSelector }), 0);
-    window.setTimeout(() => restoreRendererInputFocus({ preferredSelector }), 90);
+    const restore = () => restoreRendererInputFocus({ preferredSelector, preserveActiveInput: true });
+    window.setTimeout(restore, 0);
+    window.setTimeout(restore, 90);
   }
 
   function confirmEntryReplace(reason = "استبدال بيانات الإدخال الحالية؟") {
@@ -5995,9 +6089,37 @@ function App() {
   }
 
   function navigateToTab(target) {
-    if (target !== "entry" && activeTab === "entry" && !confirmEntryReplace("مغادرة شاشة الإدخال؟")) return;
-    setMobileMenuOpen(false);
+    if (target !== "entry" && activeTab === "entry") document.activeElement?.blur?.();
     setActiveTab(target);
+  }
+
+  function closeWorkspace(target) {
+    if (target === "entry" && currentDraftDirty() && !confirmEntryReplace("إغلاق الإدخال مع إبقاء المسودة؟")) return;
+    if (activeTab === target) { frame.close(); navigateToTab("desktop"); }
+    setDesktopLayout((layout) => ({ ...layout,open:layout.open.filter((id) => id !== target) }));
+  }
+
+  function chooseSearchResult(result) {
+    setSearchOpen(false);
+    if (result.kind === "tab") navigateToTab(result.id);
+    else if (result.kind === "scan") { setScanSeed({ pane:"receiving", code:result.code }); navigateToTab("receiving"); }
+    else if (result.kind === "customer" || result.kind === "supplier") showRelated(result.kind === "customer" ? "customers" : "suppliers", result.id);
+    else showRelated("orders", result.order);
+  }
+
+  function showRelated(tab, target) {
+    const order = typeof target === "object" ? target : null;
+    const key = !order ? target : tab === "customers" ? customerRelations.orderKeys.get(documentKey(order)) : tab === "suppliers" ? supplierRelations.orderKeys.get(documentKey(order)) : documentKey(order);
+    if (!key) return;
+    if (tab === "orders" && order) {
+      const code = displayOrderNo(order.orderNo);
+      const cached = readOrdersStatusUiState();
+      sessionStorage.setItem(ORDERS_STATUS_UI_STATE_KEY,JSON.stringify({ ...cached,query:code,selectedOrderKey:key,
+        selectedSuppliers:[],selectedStatuses:[],dateFrom:"",dateTo:"",scrollTop:0,scrollLeft:0 }));
+      window.dispatchEvent(new CustomEvent("glass-open-order-result",{detail:{code,key}}));
+    }
+    setRelatedView({ tab,key,project:order?.project });
+    navigateToTab(tab);
   }
 
   function newOrder(seed = {}, options = {}) {
@@ -6248,7 +6370,7 @@ function App() {
       replaceAppData(next);
       const saved = findMatchingOrder(next.orders, persistedOrder) || persistedOrder;
       const latestDraft = appStateRef.current?.draft || draft;
-      if (sameOrderIdentity(latestDraft, currentOrder)) {
+      if (sameOrderIdentity(latestDraft, currentOrder) && !appDraftIsDirty(latestDraft,appStateRef.current?.draftSavedMarker)) {
         const savedDraft = createDraft(saved);
         replaceDraftState(savedDraft, JSON.stringify(savedDraft));
       }
@@ -6270,7 +6392,7 @@ function App() {
           replaceAppData(refreshed);
           const canonicalOrder = findMatchingOrder(refreshed.orders || [], beforeOrder);
           const latestDraft = appStateRef.current?.draft || draft;
-          if (canonicalOrder && sameOrderIdentity(latestDraft, beforeOrder)) {
+          if (canonicalOrder && sameOrderIdentity(latestDraft, beforeOrder) && !appDraftIsDirty(latestDraft,appStateRef.current?.draftSavedMarker)) {
             const canonicalDraft = createDraft(canonicalOrder);
             replaceDraftState(canonicalDraft, JSON.stringify(canonicalDraft));
           }
@@ -6449,9 +6571,13 @@ function App() {
   const smartOptions = useMemo(() => buildSmartOptions(data), [data]);
   const priceHistory = useMemo(() => buildPriceHistory(data.orders), [data.orders]);
   const projectOptions = useMemo(() => uniqueValues((data.orders || []).map((order) => order.project).filter(Boolean)), [data.orders]);
+  const customerRelations = useMemo(() => buildPartyRelations(data.customers,data.orders,"customer"),[data.customers,data.orders]);
+  const supplierRelations = useMemo(() => buildPartyRelations(data.suppliers,data.orders,"supplier",data.payments),[data.suppliers,data.orders,data.payments]);
+  const searchableParties = useMemo(() => [
+    ...customerRelations.groups.map((party) => ({kind:"customer",id:party.key,label:party.name,Icon:UsersRound,detail:`${party.orders.length} طلب`})),
+    ...supplierRelations.groups.map((party) => ({kind:"supplier",id:party.key,label:party.name,Icon:Building2,detail:`${party.orders.length} طلب`}))
+  ],[customerRelations,supplierRelations]);
   const connectionLabel = data.source === "local-server" ? "بيانات محلية" : data.source === "supabase" ? "متصل" : "غير متصل";
-  const cairoNow = useMemo(() => clockText("Africa/Cairo"), [clockTick]);
-  const utcNow = useMemo(() => clockText("UTC"), [clockTick]);
   const appLogoSrc = appLogo;
   const reportLogoSrc = appearance.reportLogoDataUrl || loadingLogo;
   const updateNoticeAction = availableUpdate && /تحديث جديد/.test(message)
@@ -6495,7 +6621,7 @@ function App() {
   }
 
   return (
-    <main className={mobileMenuOpen ? "app-shell mobile-nav-open" : "app-shell"} data-active-tab={activeTab} dir="rtl">
+    <main className="app-shell glass-manager-shell" data-active-tab={shownTab} data-frame={shownTab==="desktop"?"desktop":frame.expanded?"full":"normal"} dir="rtl">
       {loading && (
         <LoadingLayer
           logoSrc={loadingLogo}
@@ -6506,53 +6632,30 @@ function App() {
           onRetry={loadingFailure ? refresh : null}
         />
       )}
-      <button type="button" className="mobile-drawer-backdrop" aria-label="إغلاق القائمة" onClick={() => setMobileMenuOpen(false)} />
-      <aside className="sidebar">
-        <button type="button" className="mobile-drawer-close" onClick={() => setMobileMenuOpen(false)}><XCircle size={18} />إغلاق</button>
-        <div className="brand-card">
-          <BrandMark small logoSrc={appLogoSrc} />
-          <div className="brand-copy">
-            <strong dir="ltr">{BRAND_NAME}</strong>
-            <span>{SUB_NAME}</span>
-          </div>
-        </div>
-        <nav>
-          {TABS.map(([id, label, Icon]) => (
-            <button key={id} className={activeTab === id ? "active" : ""} onClick={() => navigateToTab(id)}>
-              <Icon size={18} />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-product-footer">
-          <span>{PRODUCT_LINE}</span>
-          <small dir="ltr">Version {runtimeVersion}</small>
-        </div>
-      </aside>
-
       <section className="workspace">
         <header className="topbar">
-          <div>
-            <div className="mobile-title-row">
-              <button type="button" className="icon-button mobile-menu-button" title="القائمة" onClick={() => setMobileMenuOpen(true)}><Layers size={18} /></button>
-              <h1>{TABS.find(([id]) => id === activeTab)?.[1]}</h1>
-            </div>
-            <p dir="ltr">{connectionLabel}</p>
+          <div className="glass-top-identity">
+            <img src={appLogoSrc} alt={BRAND_NAME} />
+            <div><Breadcrumbs home={shownTab==="desktop"?null:frame.minimize} title={TABS.find(([id]) => id === shownTab)?.[1]} detail={shownTab==="entry"?draft.orderNo:detail?.name} onParent={detail?.back}/><span className="glass-connection" data-online={online} title={connectionLabel}>{connectionLabel}</span></div>
           </div>
           <div className="top-actions">
-            <span className="time-chip cairo-time" dir="ltr">Cairo {cairoNow}</span>
-            <span className="time-chip utc-time" dir="ltr">UTC {utcNow}</span>
-            <span className="user-chip">Eng. {currentUser.display_name}</span>
-            <button className="icon-button" title={`تراجع — Ctrl+Z${historyStatus.canUndo ? `: ${historyStatus.undoLabel}` : ""}`} disabled={!historyStatus.canUndo} onClick={undoAppState}><Undo2 size={18} /></button>
-            <button className="icon-button" title={`إعادة — Ctrl+Y${historyStatus.canRedo ? `: ${historyStatus.redoLabel}` : ""}`} disabled={!historyStatus.canRedo} onClick={redoAppState}><Redo2 size={18} /></button>
-            <button className="icon-button" title="تحديث" onClick={refresh}><RefreshCw size={18} /></button>
+            <span className="glass-account-name" dir="auto">{currentUser.display_name}</span>
+            {shownTab === "entry" && <><button className="icon-button" title={`تراجع — Ctrl+Z${historyStatus.canUndo ? `: ${historyStatus.undoLabel}` : ""}`} disabled={!historyStatus.canUndo} onClick={undoAppState}><Undo2 size={18} /></button>
+            <button className="icon-button" title={`إعادة — Ctrl+Y${historyStatus.canRedo ? `: ${historyStatus.redoLabel}` : ""}`} disabled={!historyStatus.canRedo} onClick={redoAppState}><Redo2 size={18} /></button></>}
+            <button className="icon-button" title="تحديث" aria-label="تحديث" onClick={refresh}><RefreshCw size={18} /></button>
             <button className="primary top-new-order" onClick={() => newOrder()} title="طلب جديد"><Plus size={18} /><span>طلب جديد</span></button>
             <button className="icon-button" title="خروج" onClick={logout}><LogOut size={18} /></button>
+            {shownTab!=="desktop" && <WindowButtons frame={frame} close={()=>closeWorkspace(activeTab)}/>}
           </div>
         </header>
         {message && <Notice message={message} action={updateNoticeAction} onClose={() => setMessage("")} />}
         <SyncStatusBanner online={online} pending={pendingSyncCount} syncing={syncing} onSync={() => syncPendingChanges()} />
 
+        {shownTab === "desktop" && <GlassDesktop tabs={TABS} layout={desktopLayout} onLayout={setDesktopLayout} onOpen={navigateToTab}
+          metrics={{library:`${data.orders.length} طلب`,customers:`${customerRelations.groups.length} عميل`,suppliers:`${supplierRelations.groups.length} مورد`}} />}
+
+        <WindowPathContext.Provider value={setDetail}>
+        <React.Activity mode={frame.minimized?"hidden":"visible"}>
         {activeTab === "dashboard" && (
           <DashboardView
             data={data}
@@ -6594,13 +6697,19 @@ function App() {
             historyStatus={historyStatus}
           />
         )}
-        {activeTab === "orders" && (
+        {(activeTab === "orders" || activeTab === "library") && (
           <OrdersStatusView
+            key={activeTab}
+            library={activeTab==="library"}
+            onCopy={copyOrder}
+            onOrderPreview={(order)=>setPreview({type:"order",order})}
             data={data}
             currentUser={currentUser}
             logoSrc={reportLogoSrc}
             onOpen={openOrder}
+            onRelated={showRelated}
             onUpdateOrder={updateOrderStatus}
+            onReceiveScan={() => navigateToTab("receiving")}
             onEditSupplierCost={(order) => setSupplierCostEditOrder(order)}
             onDeleteOrder={(order, trigger) => {
               if (deleteOrderBusy) return;
@@ -6621,8 +6730,9 @@ function App() {
         )}
         {activeTab === "customers" && (
           <CustomersView
-            orders={data.orders}
-            customers={data.customers}
+            relations={customerRelations}
+            relatedView={relatedView?.tab === "customers" ? relatedView : null}
+            onRelated={showRelated}
             onOpen={openOrder}
             onCopy={copyOrder}
             onPreview={(order) => setPreview({ type: "order", order })}
@@ -6634,6 +6744,9 @@ function App() {
         {activeTab === "suppliers" && (
           <SuppliersView
             data={data}
+            relations={supplierRelations}
+            relatedView={relatedView?.tab === "suppliers" ? relatedView : null}
+            onRelated={showRelated}
             onPayment={setSupplierPayment}
             onEditPayment={(supplier, payment) => setSupplierPayment({ ...supplier, payment })}
             onDeletePayment={deleteSupplierPayment}
@@ -6649,10 +6762,22 @@ function App() {
         {activeTab === "manufacturing" && (
           <ManufacturingView
             data={data}
+            relatedView={relatedView?.tab === "manufacturing" ? relatedView : null}
+            onRelated={showRelated}
+            logoSrc={appearance.reportLogoDataUrl}
             onNotify={setMessage}
             onOpen={openOrder}
             canEditOrder={(order) => canCurrentUserEditOrder(currentUser, order)}
+            onLogisticsChange={refreshAfterLogistics}
           />
+        )}
+        {activeTab === "receiving" && (
+          <ScanDesk key={activeTab} mode="receive"
+            client={supabaseEnabled() ? getSupabaseClient() : null} userId={currentUser.id}
+            canCorrect={currentUser.role === "admin"}
+            desktopPrint={window.glassOrdersDesktop?.printHtml ? (html) => window.glassOrdersDesktop.printHtml({html,widthMm:210,heightMm:297}) : undefined}
+            seedCode={scanSeed?.pane === activeTab ? scanSeed.code : ""}
+            onCommitted={refreshAfterLogistics} />
         )}
         {activeTab === "statements" && (
           <StatementsView
@@ -6665,8 +6790,14 @@ function App() {
           />
         )}
         {activeTab === "settings" && <SettingsView refreshAll={refresh} localStatus={localStatus} setMessage={setMessage} setLocalStatus={setLocalStatus} currentUser={currentUser} data={data} setData={setDataWithHistory} appearance={appearance} setAppearance={setAppearance} reportLogoSrc={reportLogoSrc} onCheckUpdates={() => checkForUpdates()} onOpenUpdate={openAvailableUpdate} checkingUpdates={checkingUpdates} availableUpdate={availableUpdate} appVersion={runtimeVersion} />}
+        </React.Activity>
+        </WindowPathContext.Provider>
+        <GlassTaskbar tabs={TABS} open={desktopLayout.open} pinned={desktopLayout.pinned} active={shownTab}
+          dirty={currentDraftDirty()} onNavigate={navigateToTab} onClose={closeWorkspace}
+          onSearch={() => setSearchOpen(true)} version={runtimeVersion} />
       </section>
 
+      {searchOpen && <GlassSearch data={{orders:data.orders,parties:searchableParties}} tabs={TABS} onClose={() => setSearchOpen(false)} onSelect={chooseSearchResult} />}
       {preview && (
         <PreviewModal
           preview={preview}
@@ -6792,7 +6923,8 @@ function DashboardView({ data, pendingSyncCount, online, onOpenOrders, onNewOrde
     .filter((item) => item.value > 0);
   const topSuppliers = topGroupedValues(orders, "supplierName", 6);
   const topCustomers = topGroupedValues(orders, "customerName", 6);
-  const recentOrders = [...orders].sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))).slice(0, 6);
+  const records = useRecords("dashboard-orders");
+  const recentOrders = sortedOrders(orders.filter(o=>orderMatchesStatus(o,records.filter)),records.sort).slice(0,6);
   return (
     <div className="dashboard-grid">
       <section className="dashboard-hero panel">
@@ -6836,14 +6968,14 @@ function DashboardView({ data, pendingSyncCount, online, onOpenOrders, onNewOrde
       </section>
 
       <section className="panel dashboard-wide">
-        <div className="panel-head"><h2>أحدث الطلبات</h2></div>
-        <div className="mini-order-list">
+        <div className="panel-head"><h2>الطلبات</h2><RecordTools label="طلبات المتابعة" controls={records} filters={orderFilters}/></div>
+        <div className={records.view==="list"?"mini-order-list":"record-grid dashboard-collection"}>
           {recentOrders.map((order) => (
             <div key={order.id || order.orderNo} className="mini-order-row">
               <strong dir="ltr">{displayOrderNo(order.orderNo)}</strong>
               <span>{order.customerName || "بدون عميل"}</span>
               <span>{order.supplierName || "بدون مورد"}</span>
-              <span>{statusLabel(order.status)}</span>
+              <span className={statusClassName(order.status)}>{statusLabel(order.status)}</span>
               <bdi>{formatStatusDate(order.date)}</bdi>
               {canEditOrder(order) && (
                 <button type="button" className="icon-button mini-order-edit" title="تعديل الطلب" aria-label={`تعديل الطلب ${displayOrderNo(order.orderNo)}`} onClick={() => onEditOrder(order)}>
@@ -7094,7 +7226,7 @@ const LAYER_TABLE_COLUMNS = [
   { key: "quantity", label: "العدد", width: 70, min: 58 },
   { key: "glassType", label: "نوع الزجاج", width: 142, min: 100 },
   { key: "company", label: "الشركة", width: 160, min: 110 },
-  { key: "thickness", label: "السمك", width: 92, min: 72 },
+  { key: "thickness", label: "السمك", width: 102, min: 92 },
   { key: "unitPrice", label: "سعر/م2", width: 92, min: 72 },
   { key: "supplierUnitPrice", label: "تكلفة/م2", width: 92, min: 72 },
   { key: "secure", label: "سيكوريت", width: 82, min: 66 }
@@ -11377,55 +11509,86 @@ function SinglePanelDrawingEditor({ row, updateRow }) {
   );
 }
 
-function CustomersView({ orders, customers, onOpen, onCopy, onPreview, canEditOrder, currentUser, logoSrc }) {
-  const [query, setQuery] = useState(() => sessionStorage.getItem("glassOrdersCustomersQuery") || "");
+function DocumentLinks({ order, onRelated, exclude }) {
+  if (!onRelated) return null;
+  const links = [
+    ["orders","حالة الطلب",ClipboardList,true],
+    ["customers","العميل والمشروع",UsersRound,order.customerId || order.customerName],
+    ["suppliers","حساب المورد",Building2,order.supplierId || order.supplierName],
+    ["manufacturing","تذاكر التصنيع",Barcode,true]
+  ];
+  return <div className="glass-document-links">
+    {links.filter(([tab,,,exists]) => tab !== exclude && exists).map(([tab,label,Icon]) =>
+      <button key={tab} type="button" title={label} aria-label={label} onClick={() => onRelated(tab,order)}><Icon size={16} /></button>
+    )}
+  </div>;
+}
+
+function CustomersView({ relations, relatedView, onRelated, onOpen, onCopy, onPreview, canEditOrder, currentUser, logoSrc }) {
+  const customers = useRecords("customers","name");
+  const docs = useRecords("customer-orders");
+  const [query, setQuery] = useState(() => relatedView ? "" : sessionStorage.getItem("glassOrdersCustomersQuery") || "");
+  const [selectedKey,setSelectedKey] = useState(relatedView?.key || "");
+  const [projectKey,setProjectKey] = useState("");
+  const [limit,setLimit] = useState(36);
+  const deferredQuery = useDeferredValue(query);
+  useEffect(() => { sessionStorage.setItem("glassOrdersCustomersQuery", query); }, [query]);
   useEffect(() => {
-    sessionStorage.setItem("glassOrdersCustomersQuery", query);
-  }, [query]);
-  const grouped = useMemo(() => {
-    const names = new Set([...customers.map((c) => c.name), ...orders.map((order) => order.customerName).filter(Boolean)]);
-    return [...names].map((name) => {
-      const customer = customers.find((item) => item.name === name) || {};
-      const customerMatches = matchesQuery(query, name, customer.phone, customer.email, customer.address, customer.tax_no, customer.notes);
-      const customerOrders = orders.filter((order) => order.customerName === name);
-      const visibleOrders = customerOrders.filter((order) => customerMatches || matchesQuery(query, order.orderNo, order.documentId, order.project, order.code, order.supplierName, order.date, order.notes, ...(order.rows || []).map((row) => row.code)));
-      return { name, orders: visibleOrders, matches: customerMatches || visibleOrders.length > 0 };
-    }).filter((customer) => customer.matches);
-  }, [orders, customers, query]);
-  return (
-    <section className="panel">
-      <div className="panel-head"><h2>شجرة طلبات العملاء</h2><SearchBox value={query} onChange={setQuery} placeholder="بحث بالعميل / الطلب / الإذن / المشروع" /></div>
-      <div className="tree-list">
-        {grouped.length === 0 && <p className="hint">لا توجد نتائج مطابقة للبحث.</p>}
-        {grouped.map((customer) => (
-          <details key={customer.name} open>
-            <summary>{customer.name || "بدون اسم"} <span>{customer.orders.length} طلب</span></summary>
-            {customer.orders.map((order) => {
-              const totals = orderTotals(order);
-              return (
-                <div className="tree-order" key={order.id || order.orderNo}>
-                  <button
-                    data-editor-return-focus
-                    title="تعديل الطلب"
-                    disabled={!canEditOrder?.(order)}
-                    onClick={() => onOpen(order)}
-                  >
-                    <Pencil size={16} />
-                    {displayOrderNo(order.orderNo)} / {order.project || "بدون مشروع"}
-                  </button>
-                  <small>{square(totals.area)} م2 - {money(totals.total)}</small>
-                  <button title="نسخ كطلب جديد" onClick={() => onCopy(order)}><Copy size={16} /></button>
-                  <button title="معاينة" onClick={() => onPreview(order)}><Eye size={16} /></button>
-                  <button title="PDF" onClick={() => exportOrderPdf(order, currentUser, logoSrc)}><FileDown size={16} /></button>
-                  <button title="Excel" onClick={() => exportOrderExcel(order)}><FileSpreadsheet size={16} /></button>
-                </div>
-              );
-            })}
-          </details>
-        ))}
-      </div>
-    </section>
-  );
+    if (!relatedView) return;
+    setQuery("");
+    setSelectedKey(relatedView.key);
+    const group = relations.groups.find((party) => party.key === relatedView.key);
+    setProjectKey(relatedView.project ? groupCustomerProjects(group?.orders || []).find((item) => item.name === relatedView.project)?.key ?? "" : "");
+    setLimit(36);
+  }, [relatedView]);
+  const grouped = useMemo(() => partyResults(relations.groups.map((customer) => {
+    const customerMatches = matchesQuery(deferredQuery, customer.name, customer.phone, customer.email, customer.address, customer.tax_no, customer.notes);
+    const orders = customerMatches ? customer.orders : customer.orders.filter((order) => matchesQuery(deferredQuery, order.orderNo, order.documentId, order.project, order.code, order.supplierName, order.date, order.notes, ...(order.rows || []).map((row) => row.code)));
+    return { ...customer, orders, matches: customerMatches || orders.length > 0 };
+  }).filter((customer) => customer.matches),customers), [relations,deferredQuery,customers.filter,customers.sort]);
+  const selected = grouped.find((customer) => customer.key === selectedKey);
+  useWindowDetail(selected?.name,()=>{setSelectedKey("");setProjectKey("");setLimit(36);});
+  const projects = useMemo(() => groupCustomerProjects(selected?.orders || []),[selected]);
+  const projectOrders = projectKey ? projects.find((project) => project.key === projectKey)?.orders || [] : selected?.orders || [];
+  const orders = sortedOrders(projectOrders.filter((o)=>orderMatchesStatus(o,docs.filter)),docs.sort);
+  return <section className="glass-records" data-view={selected?docs.view:customers.view}>
+    <div className="glass-record-tools">
+      {selected && <button type="button" onClick={() => { setSelectedKey(""); setProjectKey(""); setLimit(36); }}><ChevronRight size={16} />العملاء</button>}
+      <SearchBox value={query} onChange={(value) => {setQuery(value);setLimit(36);setProjectKey("");}} placeholder="بحث بالعميل، المشروع، الطلب أو الإذن" />
+      <RecordTools label={selected?"طلبات العميل":"العملاء"} controls={selected?docs:customers} sorts={selected?undefined:partySort} filters={selected?orderFilters:partyFilters} onChange={()=>setLimit(36)}/>
+    </div>
+    {selected ? <>
+      <header className="glass-record-heading"><UsersRound size={24} /><div><h2>{selected.name || "بدون اسم"}</h2><span>{selected.orders.length} طلب · {projects.length} مشروع</span></div>
+        {selected.phone && <a dir="ltr" href={`tel:${String(selected.phone).replace(/[^+\d]/g,"")}`}>{selected.phone}</a>}</header>
+      {projects.length > 1 && <Field label="المشروع"><select value={projectKey} onChange={(event) => {setProjectKey(event.target.value);setLimit(36);}}><option value="">كل المشاريع</option>{projects.filter((project) => project.key).map(({key,name}) => <option key={key} value={key}>{name}</option>)}</select></Field>}
+      <div className="glass-record-grid">{orders.slice(0,limit).map((order) => {
+        const totals = orderTotals(order);
+        return <article className="glass-order-card" key={documentKey(order)}>
+          <header><strong dir="ltr">{displayOrderNo(order.orderNo)}</strong><span className={statusClassName(order.status)}>{statusLabel(order.status)}</span></header>
+          <h3 dir="auto">{order.project || "بدون مشروع"}</h3>
+          <dl><div><dt>رقم الإذن</dt><dd><bdi>{orderDocumentId(order)}</bdi></dd></div><div><dt>المورد</dt><dd>{order.supplierName || "—"}</dd></div><div><dt>المساحة</dt><dd>{square(totals.area)} م²</dd></div><div><dt>التاريخ</dt><dd><bdi>{formatStatusDate(order.date)}</bdi></dd></div></dl>
+          <footer>
+            <DocumentLinks order={order} onRelated={onRelated} exclude="customers" />
+            <button type="button" data-editor-return-focus title="تعديل الطلب" aria-label="تعديل الطلب" disabled={!canEditOrder?.(order)} onClick={() => onOpen(order)}><Pencil size={16} /></button>
+            <button type="button" title="نسخ كطلب جديد" aria-label="نسخ كطلب جديد" onClick={() => onCopy(order)}><Copy size={16} /></button>
+            <button type="button" title="معاينة" aria-label="معاينة" onClick={() => onPreview(order)}><Eye size={16} /></button>
+            <button type="button" title="PDF" aria-label="PDF" onClick={() => exportOrderPdf(order,currentUser,logoSrc)}><FileDown size={16} /></button>
+            <button type="button" title="Excel" aria-label="Excel" onClick={() => exportOrderExcel(order)}><FileSpreadsheet size={16} /></button>
+          </footer>
+        </article>;
+      })}</div>
+      {orders.length > limit && <button type="button" className="glass-more-records" onClick={() => setLimit(limit+36)}>عرض المزيد</button>}
+      {!orders.length && <p className="hint">لا توجد طلبات مطابقة.</p>}
+    </> : <>
+      <div className="glass-record-grid">{grouped.slice(0,limit).map((customer) =>
+        <button type="button" key={customer.key} className="glass-party-card" onClick={() => {setSelectedKey(customer.key);setProjectKey("");setLimit(36);}}>
+          <UsersRound size={22} /><span><strong dir="auto">{customer.name || "بدون اسم"}</strong><small>{customer.orders.length} طلب{customer.ambiguous ? " · يحتاج ربط العميل" : ""}</small></span><ChevronLeft size={16} />
+        </button>
+      )}</div>
+      {grouped.length > limit && <button type="button" className="glass-more-records" onClick={() => setLimit(limit+36)}>عرض المزيد</button>}
+      {!grouped.length && <p className="hint">لا توجد نتائج مطابقة.</p>}
+    </>}
+  </section>;
 }
 
 const SUPPLIER_VIEW_SESSION_KEY = "glassOrdersSupplierViewState";
@@ -11470,6 +11633,9 @@ function writeSupplierViewState(state) {
 
 function SuppliersView({
   data,
+  relations,
+  relatedView,
+  onRelated,
   onPayment,
   onEditPayment,
   onDeletePayment,
@@ -11482,49 +11648,41 @@ function SuppliersView({
   onEditSupplierCost = () => {}
 }) {
   const [viewState, setViewState] = useState(readSupplierViewState);
+  const [statementOpen,setStatementOpen] = useState(false);
+  const [orderLimit,setOrderLimit] = useState(36);
+  const [supplierLimit,setSupplierLimit] = useState(36);
+  const accounts = useRecords("suppliers","name");
+  const docs = useRecords("supplier-orders");
   const statementPanelRef = useRef(null);
   const deferredSupplierQuery = useDeferredValue(viewState.query);
   const deferredOrderQuery = useDeferredValue(viewState.orderQuery);
 
-  const allSuppliers = useMemo(() => {
-    const names = new Set([
-      ...(data.suppliers || []).map((supplier) => supplier.name),
-      ...(data.orders || []).map((order) => order.supplierName).filter(Boolean)
-    ]);
-    return [...names].map((name) => {
-      const supplierRecord = (data.suppliers || []).find((item) => item.name === name) || { id: "", name, opening_balance: 0 };
-      const orders = (data.orders || []).filter((order) => order.supplierName === name);
-      const payments = (data.payments || []).filter((payment) => payment.supplier_id === supplierRecord.id || payment.supplier_name === name);
+  const allSuppliers = useMemo(() => relations.groups.map((supplierRecord) => {
+      const {orders,payments} = supplierRecord;
       const debt = orders
         .filter(isOrderPayableForSupplier)
         .reduce((sum, order) => sum + orderTotals(order).supplierCost, numberValue(supplierRecord.opening_balance));
       const paid = payments.reduce((sum, payment) => sum + numberValue(payment.amount), 0);
-      return { ...supplierRecord, name, orders, payments, debt, paid, balance: debt - paid };
-    });
-  }, [data.suppliers, data.orders, data.payments]);
+      return { ...supplierRecord, debt, paid, balance: debt - paid };
+  }), [relations]);
 
   const selectedSupplier = useMemo(
-    () => allSuppliers.find((supplier) => supplierSelectionKey(supplier) === viewState.supplierKey) || allSuppliers[0] || null,
+    () => allSuppliers.find((supplier) => supplierSelectionKey(supplier) === viewState.supplierKey) || null,
     [allSuppliers, viewState.supplierKey]
   );
+  useWindowDetail(selectedSupplier?.name,()=>patchViewState({supplierKey:"",query:"",orderQuery:"",selectedOrderIds:[]}));
 
   useEffect(() => {
     writeSupplierViewState(viewState);
   }, [viewState]);
 
   useEffect(() => {
-    if (!allSuppliers.length) return;
-    const selectedExists = allSuppliers.some((supplier) => supplierSelectionKey(supplier) === viewState.supplierKey);
-    if (selectedExists) return;
-    setViewState((current) => ({
-      ...current,
-      supplierKey: supplierSelectionKey(allSuppliers[0]),
-      orderQuery: "",
-      selectedOrderIds: []
-    }));
-  }, [allSuppliers, viewState.supplierKey]);
+    if (!relatedView?.key) return;
+    setOrderLimit(36);
+    setViewState((current) => ({...current, supplierKey:relatedView.key,query:"",orderQuery:"",selectedOrderIds:[]}));
+  }, [relatedView]);
 
-  const suppliers = useMemo(() => allSuppliers.map((supplier) => {
+  const searched = useMemo(() => allSuppliers.map((supplier) => {
     const supplierMatches = matchesQuery(
       deferredSupplierQuery,
       supplier.name,
@@ -11560,23 +11718,29 @@ function SuppliersView({
       matches: supplierMatches || visibleOrders.length > 0 || visiblePayments.length > 0
     };
   }).filter((supplier) => supplier.matches), [allSuppliers, deferredSupplierQuery]);
+  const suppliers = useMemo(()=>selectedSupplier ? searched.filter(s=>s.key===selectedSupplier.key).map((s)=>({
+    ...s,orders:sortedOrders(s.orders.filter((o)=>orderMatchesStatus(o,docs.filter)),docs.sort)
+  })) : partyResults(searched,accounts),[selectedSupplier,searched,docs.sort,docs.filter,accounts.sort,accounts.filter]);
 
   const statementOrderOptions = useMemo(() => selectedSupplier
     ? filterSupplierOrders({
         supplier: selectedSupplier,
-        orders: data.orders || [],
+        orders: selectedSupplier.orders,
+        prelinkedParty: true,
         query: deferredOrderQuery,
         getOrderCost: supplierStatementOrderCost,
         isPayable: isOrderPayableForSupplier,
         orderKey: supplierStatementOrderKey
       })
-    : [], [selectedSupplier, data.orders, deferredOrderQuery]);
+    : [], [selectedSupplier, deferredOrderQuery]);
 
   const statement = useMemo(() => selectedSupplier
     ? buildAppSupplierStatement({
         supplier: selectedSupplier,
-        orders: data.orders || [],
-        payments: data.payments || [],
+        orders: selectedSupplier.orders,
+        payments: selectedSupplier.payments,
+        prelinkedParty: true,
+        partyKey: selectedSupplier.key,
         mode: viewState.statementMode,
         fromDate: viewState.fromDate,
         toDate: viewState.toDate,
@@ -11584,8 +11748,6 @@ function SuppliersView({
       })
     : null, [
       selectedSupplier,
-      data.orders,
-      data.payments,
       viewState.statementMode,
       viewState.fromDate,
       viewState.toDate,
@@ -11607,6 +11769,7 @@ function SuppliersView({
 
   function chooseStatementSupplier(supplier, { focus = false } = {}) {
     const supplierKey = supplierSelectionKey(supplier);
+    setOrderLimit(36);
     setViewState((current) => ({
       ...current,
       supplierKey,
@@ -11614,6 +11777,7 @@ function SuppliersView({
       selectedOrderIds: current.supplierKey === supplierKey ? current.selectedOrderIds : []
     }));
     if (focus) {
+      setStatementOpen(true);
       window.setTimeout(() => statementPanelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 0);
     }
   }
@@ -11669,24 +11833,27 @@ function SuppliersView({
         <div className="panel-head">
           <div>
             <h2>كشف حساب المورد</h2>
-            <p>اختر طريقة الحساب ثم عاين أو اطبع أو صدّر نفس النتيجة.</p>
+            {selectedSupplier && <p>{selectedSupplier.name}</p>}
           </div>
           <div className="actions">
+            <button type="button" onClick={() => setStatementOpen(!statementOpen)} aria-expanded={statementOpen}><SlidersHorizontal size={16} />خيارات الكشف</button>
             <button type="button" disabled={!canOutputStatement} onClick={() => onPreview(statement)}><Eye size={17} />معاينة</button>
             <button type="button" disabled={!canOutputStatement} onClick={() => onExportPdf(statement)}><FileDown size={17} />PDF</button>
             <button type="button" disabled={!canOutputStatement} onClick={() => onExportExcel(statement)}><FileSpreadsheet size={17} />Excel</button>
           </div>
         </div>
 
-        <div className="supplier-statement-controls">
+        {statementOpen && <><div className="supplier-statement-controls">
           <Field label="المورد">
             <select
               value={selectedSupplier ? supplierSelectionKey(selectedSupplier) : ""}
               onChange={(event) => {
                 const supplier = allSuppliers.find((item) => supplierSelectionKey(item) === event.target.value);
                 if (supplier) chooseStatementSupplier(supplier);
+                else patchViewState({ supplierKey:"",orderQuery:"",selectedOrderIds:[] });
               }}
             >
+              <option value="">اختر حساب المورد</option>
               {allSuppliers.map((supplier) => (
                 <option key={supplierSelectionKey(supplier)} value={supplierSelectionKey(supplier)}>{supplier.name}</option>
               ))}
@@ -11776,33 +11943,40 @@ function SuppliersView({
             )}
             <p className="hint">لا تُعرض الدفعات ولا تُخصم من إجمالي الطلبات المحددة في هذا الوضع.</p>
           </div>
-        )}
+        )}</>}
       </section>
 
       <section className="panel">
         <div className="panel-head">
           <h2>حسابات الموردين</h2>
-          <SearchBox value={viewState.query} onChange={(query) => patchViewState({ query })} placeholder="بحث بالمورد / الطلب / الإذن / الدفعة" />
+          <SearchBox value={viewState.query} onChange={(query) => { setOrderLimit(36);setSupplierLimit(36);patchViewState({ query }); }} placeholder="بحث بالمورد / الطلب / الإذن / الدفعة" />
         </div>
-        <div className="supplier-tree-list">
+        {!selectedSupplier && <RecordTools label="الموردين" controls={accounts} sorts={partySort} filters={partyFilters} onChange={()=>setSupplierLimit(36)}/>}
+        {!selectedSupplier && <div className="glass-record-grid supplier-account-grid" data-view={accounts.view}>
           {suppliers.length === 0 && <p className="hint">لا توجد نتائج مطابقة للبحث.</p>}
-          {suppliers.map((supplier) => (
-            <details className="supplier-tree" key={supplier.name} open>
-              <summary>
-                <strong>{supplier.name || "بدون مورد"}</strong>
-                <span>التوريد {money(supplier.debt)}</span>
-                <span>المدفوع {money(supplier.paid)}</span>
-                <span>المستحق {money(supplier.balance)}</span>
-              </summary>
+          {suppliers.slice(0,supplierLimit).map((supplier) => (
+            <button type="button" className="glass-party-card" key={supplier.key} aria-pressed={selectedSupplier?.key === supplier.key}
+              onClick={() => chooseStatementSupplier(supplier)}><Building2 size={22} /><span><strong dir="auto">{supplier.name || "بدون مورد"}</strong>
+              <small>{supplier.orders.length} طلب{canViewCosts ? ` · المستحق ${money(supplier.balance)}` : ""}{supplier.ambiguous ? " · يحتاج ربط المورد" : ""}</small></span><ChevronLeft size={16} /></button>
+          ))}
+        </div>}
+        {!selectedSupplier && suppliers.length > supplierLimit && <button type="button" className="glass-more-records" onClick={() => setSupplierLimit(supplierLimit+36)}>عرض المزيد</button>}
+        {selectedSupplier && <button type="button" onClick={() => patchViewState({supplierKey:"",query:"",orderQuery:"",selectedOrderIds:[]})}><ChevronRight size={16} />الموردون</button>}
+        {selectedSupplier && [suppliers.find((supplier) => supplier.key === selectedSupplier.key) || {...selectedSupplier,orders:[],payments:[]}].map((supplier) => (
+            <section className="supplier-account-detail" key={supplier.key}>
+              <header className="glass-record-heading"><Building2 size={24} /><div><h3>{supplier.name || "بدون مورد"}</h3><span>{selectedSupplier.orders.length} طلب</span></div>
+                {canViewCosts && <dl className="supplier-account-balances"><div><dt>التوريد</dt><dd>{money(supplier.debt)}</dd></div><div><dt>المدفوع</dt><dd>{money(supplier.paid)}</dd></div><div><dt>المستحق</dt><dd>{money(supplier.balance)}</dd></div></dl>}
+              </header>
               <div className="supplier-tree-actions">
-                <button onClick={() => onPayment(supplier)}><BadgeDollarSign size={16} />إضافة دفعة</button>
+                {!supplier.ambiguous && <button onClick={() => onPayment(supplier)}><BadgeDollarSign size={16} />إضافة دفعة</button>}
                 <button onClick={() => chooseStatementSupplier(supplier, { focus: true })}><Eye size={16} />إعداد كشف الحساب</button>
               </div>
-              <div className="supplier-branches">
+              <RecordTools label="طلبات المورد" controls={docs} filters={orderFilters} onChange={()=>setOrderLimit(36)}/>
+              <div className="supplier-branches" data-view={docs.view}>
                 <section>
                   <h3>أوامر المورد</h3>
-                  {supplier.orders.length === 0 && <p className="hint">لا توجد أوامر لهذا المورد.</p>}
-                  {supplier.orders.length > 0 && (
+                  {supplier.orders.length === 0 && <p className="hint">لا توجد طلبات مطابقة.</p>}
+                  {supplier.orders.length > 0 && docs.view==="list" && (
                     <div className="supplier-order-summary-heading" aria-hidden="true">
                       <span>إجراءات</span>
                       <span>رقم الطلب</span>
@@ -11810,10 +11984,10 @@ function SuppliersView({
                       <span>رقم الإذن</span>
                       <span>العميل / المشروع</span>
                       <span>إجمالي الطلب</span>
-                      <span>حالة الأوردر</span>
+                      <span>حالة الطلب</span>
                     </div>
                   )}
-                  {supplier.orders.map((order) => {
+                  <div className="supplier-order-collection">{supplier.orders.slice(0,orderLimit).map((order) => {
                     const totals = orderTotals(order);
                     const rowTone = supplierOrderRowTone({
                       status: normalizeOrderStatus(order.status),
@@ -11822,6 +11996,7 @@ function SuppliersView({
                     return (
                       <div className={["supplier-branch-row", "supplier-order-row", "supplier-order-row--" + rowTone].join(" ")} key={order.id || order.orderNo}>
                         <div className="supplier-row-actions">
+                          <button type="button" className="tiny icon-button" title="حالة الطلب" aria-label="حالة الطلب" onClick={() => onRelated?.("orders",order)}><ClipboardList size={15} /></button>
                           {canViewCosts && canEditOrder(order) && <button className="tiny icon-button" type="button" title="تعديل فاتورة المورد" aria-label="تعديل فاتورة المورد" onClick={() => onEditSupplierCost(order)}><BadgeDollarSign size={15} /></button>}
                           {canEditOrder(order) && <button className="tiny icon-button" type="button" title="تعديل الطلب" aria-label="تعديل الطلب" onClick={() => onOpen?.(order)}><Pencil size={15} /></button>}
                         </div>
@@ -11839,7 +12014,7 @@ function SuppliersView({
                         </div>
                         <div className="supplier-order-cell supplier-order-customer-project">
                           <small>العميل / المشروع</small>
-                          <span>{supplierOrderCustomerProject(order)}</span>
+                          <button type="button" className="glass-inline-link" onClick={() => onRelated?.("customers",order)} disabled={!order.customerName && !order.customerId}>{supplierOrderCustomerProject(order)}</button>
                         </div>
                         <div className="supplier-order-cell supplier-order-total">
                           <small>إجمالي الطلب</small>
@@ -11849,12 +12024,13 @@ function SuppliersView({
                           </strong>
                         </div>
                         <div className="supplier-order-cell supplier-order-status">
-                          <small>حالة الأوردر</small>
+                          <small>حالة الطلب</small>
                           <span className={statusClassName(order.status)}>{statusLabel(order.status)}</span>
                         </div>
                       </div>
                     );
-                  })}
+                  })}</div>
+                  {supplier.orders.length > orderLimit && <button type="button" className="glass-more-records" onClick={() => setOrderLimit(orderLimit+36)}>عرض المزيد</button>}
                 </section>
                 <section>
                   <h3>الدفعات</h3>
@@ -11871,15 +12047,16 @@ function SuppliersView({
                   ))}
                 </section>
               </div>
-            </details>
+            </section>
           ))}
-        </div>
       </section>
     </div>
   );
 }
 
 function StatementsView({ data, onPreview, onExportPdf, onExportExcel, onOpen, canEditOrder }) {
+  const records = useRecords("reports","name");
+  const [query,setQuery]=useState("");
   const [period, setPeriod] = useState(() => sessionStorage.getItem("glassOrdersStatementPeriod") || "month");
   const availableYears = useMemo(() => uniqueValues(data.orders.map((order) => String(new Date(order.date || today()).getFullYear()))).sort((a, b) => Number(b) - Number(a)), [data.orders]);
   const [selectedYear, setSelectedYear] = useState(() => sessionStorage.getItem("glassOrdersStatementYear") || String(new Date().getFullYear()));
@@ -11892,7 +12069,12 @@ function StatementsView({ data, onPreview, onExportPdf, onExportExcel, onOpen, c
     sessionStorage.setItem("glassOrdersStatementYear", selectedYear);
     sessionStorage.setItem("glassOrdersStatementMonth", selectedMonth);
   }, [period, selectedYear, selectedMonth]);
-  const statement = useMemo(() => buildGlassStatement(data.orders, period, selectedYear, selectedMonth), [data.orders, period, selectedYear, selectedMonth]);
+  const statement = useMemo(() => {
+    const filtered=data.orders.filter((o)=>orderMatchesStatus(o,records.filter) && matchesQuery(query,o.supplierName,o.orderNo,o.documentId,o.project,o.customerName));
+    const result=buildGlassStatement(filtered,period,selectedYear,selectedMonth);
+    result.suppliers.sort((a,b)=>records.sort==="name"?a.supplier.localeCompare(b.supplier,"ar"):b.subtotal[records.sort]-a.subtotal[records.sort]);
+    return result;
+  }, [data.orders,period,selectedYear,selectedMonth,records.filter,records.sort,query]);
   return (
     <section className="panel">
       <div className="panel-head">
@@ -11912,28 +12094,110 @@ function StatementsView({ data, onPreview, onExportPdf, onExportExcel, onOpen, c
           <button onClick={() => onExportExcel(statement)}><FileSpreadsheet size={18} />Excel</button>
         </div>
       </div>
-      <StatementTable statement={statement} onOpen={onOpen} canEditOrder={canEditOrder} />
+      <RecordTools label="تقرير المساحات" controls={records} filters={orderFilters.filter(([k])=>!k||k!=="approved" && orderStatusDef(k).payable)} sorts={[["name","المورد"],["area","المساحة"],["pieces","القطع"],["cost","التكلفة"]]}>
+        <SearchBox value={query} onChange={setQuery} placeholder="المورد أو الطلب أو الإذن" />
+      </RecordTools>
+      {!statement.suppliers.length ? <p className="hint">لا توجد طلبات مطابقة.</p> : records.view==="list" ? <StatementTable statement={statement} onOpen={onOpen} canEditOrder={canEditOrder} /> :
+        <div className="record-grid report-collection">{statement.suppliers.map(({supplier,documents,subtotal})=>
+          <article key={supplier}><header><h3>{supplier}</h3><strong>{square(subtotal.area)} م²</strong></header>
+            <p>{money(subtotal.pieces)} قطعة · التكلفة {money(subtotal.cost)}</p>
+            {documents.map((doc)=><details key={doc.documentId}><summary>إذن <bdi>{doc.documentId}</bdi> · {square(doc.area)} م² · {money(doc.cost)}</summary>
+              {doc.orders.map((order)=><button key={documentKey(order)} disabled={!canEditOrder(order)} onClick={()=>onOpen(order)}><Pencil size={14}/><bdi>{displayOrderNo(order.orderNo)}</bdi></button>)}
+            </details>)}
+          </article>)}</div>}
     </section>
   );
 }
 
-function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
-  const [query, setQuery] = useState(() => sessionStorage.getItem("glassOrdersManufacturingQuery") || "");
-  const [selectedOrderId, setSelectedOrderId] = useState(() => sessionStorage.getItem("glassOrdersManufacturingOrder") || "");
+async function loadManufacturingLabels(order, tickets, issue = false) {
+  const client = getSupabaseClient();
+  if (!client || !order?.id || !order.updatedAt || !tickets.length) return { state: "unavailable" };
+  const { data, error } = await client.rpc("manufacturing_labels_for_order", {
+    p_order_id: order.id,
+    p_inventory: ticketRegistryInventory(tickets),
+    p_order_updated_at: order.updatedAt,
+    p_issue: issue
+  });
+  if (error?.code === "PGRST202" || error?.code === "42883") return { state: "unavailable" };
+  if (error) throw error;
+  if (!data?.state) return { state: "invalid" };
+  if (data.state === "issued") {
+    const labels = ticketLabelsByKey(data);
+    if (labels.size !== tickets.length || new Set(labels.values()).size !== tickets.length ||
+      tickets.some((ticket) => !/^P\d{10,19}$/.test(labels.get(ticketRegistryKey(ticket)) || ""))) return { state: "invalid" };
+  }
+  return data;
+}
+
+const TICKET_LABEL_MESSAGES = {
+  unavailable: "إصدار الباركود غير متاح على مصدر البيانات الحالي.",
+  error: "تعذر التحقق من باركود القطع. أعد تحميل بيانات الطلب أو حاول مرة أخرى.",
+  stale: "تغيرت بيانات الطلب. حدّث الطلب قبل إصدار التذاكر أو إعادة طباعتها.",
+  changed: "تغيرت مواصفات الطلب بعد إصدار الباركود. لا تستخدم التذاكر السابقة للقطع المعدلة.",
+  missing: "لم يعد الطلب موجوداً في قاعدة البيانات.",
+  invalid: "تعذر إصدار الباركود لهذه القطع. تحقق من المقاسات والعدد (بحد أقصى 5000 قطعة).",
+  ineligible: "يُصدر الباركود للطلبات المؤهلة قبل تسجيل أي استلام. ما زال بإمكانك طباعة التذاكر العادية."
+};
+
+function ManufacturingView({ data, relatedView, onRelated, logoSrc, onNotify, onOpen, canEditOrder, onLogisticsChange }) {
+  const records = useRecords("tickets");
+  const [pickerPage,setPickerPage]=useState(0);
+  const [query, setQuery] = useState(() => relatedView ? "" : sessionStorage.getItem("glassOrdersManufacturingQuery") || "");
+  const [selectedOrderId, setSelectedOrderId] = useState(() => relatedView?.key || sessionStorage.getItem("glassOrdersManufacturingOrder") || "");
   const [settings, setSettings] = useState(readTicketSettings);
   const [printers, setPrinters] = useState([]);
-  const [qrMap, setQrMap] = useState({});
+  const [previewPage, setPreviewPage] = useState(0);
+  const [previewMedia, setPreviewMedia] = useState(null);
+  const [previewWidth, setPreviewWidth] = useState(0);
+  const [previewOverflow, setPreviewOverflow] = useState(null);
+  const [labelResult, setLabelResult] = useState(null);
+  const [labelRetry, setLabelRetry] = useState(0);
+  const [showOrderCode,setShowOrderCode] = useState(false);
+  const [releaseState,setReleaseState] = useState(null);
+  const [plainTicketOrder, setPlainTicketOrder] = useState(null);
+  const [pickerOpen,setPickerOpen] = useState(false);
+  const previewRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const orders = data.orders || [];
-  const filteredOrders = useMemo(() => orders
-    .filter((order) => matchesQuery(query, order.orderNo, order.documentId, order.customerName, order.supplierName, order.project, order.code, ...(order.rows || []).map((row) => row.code), ...(order.rows || []).map(rowDescription)))
-    .slice(0, 80), [orders, query]);
-  const selectedOrder = orders.find((order) => order.id === selectedOrderId || order.orderNo === selectedOrderId) || filteredOrders[0] || null;
+  const filteredOrders = useMemo(() => sortedOrders(orders.filter((order) => orderMatchesStatus(order,records.filter) &&
+    (!query.trim() || matchesQuery(query,order.orderNo,order.documentId,order.customerName,order.supplierName,order.project,order.code,...(order.rows||[]).map((row)=>row.code),...(order.rows||[]).map(rowDescription)))),records.sort), [orders,query,records.filter,records.sort]);
+  const pickerIndex=Math.min(pickerPage,Math.max(0,Math.ceil(filteredOrders.length/40)-1));
+  const selectedOrder = filteredOrders.find((order) => order.id === selectedOrderId || order.orderNo === selectedOrderId) || filteredOrders[0] || null;
   const tickets = useMemo(() => buildManufacturingTickets(selectedOrder), [selectedOrder]);
+  useWindowDetail(selectedOrder?.orderNo,()=>{
+    setPickerOpen(true);
+    requestAnimationFrame(()=>document.querySelector(".manufacturing-order-picker input")?.focus());
+  });
   const visibleFields = useMemo(() => ticketVisibleFields(settings), [settings]);
   const hiddenEnabledFields = useMemo(() => ticketHiddenEnabledFields(settings), [settings]);
+  const labelsSupported = data.source === "supabase" && !!selectedOrder?.updatedAt && !!tickets.length;
+  const labelState = !labelsSupported ? "local" : labelResult?.order === selectedOrder ? labelResult.state : "loading";
+  const plainFallback = ["error","unavailable"].includes(labelState) && plainTicketOrder === selectedOrder;
+  const pieceLabels = useMemo(() => ticketLabelsByKey(labelState === "issued" ? labelResult : null), [labelState, labelResult]);
+  const pageCount = Math.ceil(tickets.length / TICKET_PREVIEW_BATCH);
+  const pageIndex = Math.max(0, Math.min(previewPage, pageCount - 1));
+  const previewTickets = useMemo(() => tickets.slice(pageIndex * TICKET_PREVIEW_BATCH, (pageIndex + 1) * TICKET_PREVIEW_BATCH), [tickets, pageIndex]);
+  const mediaSettings = useMemo(() => ({
+    ...ticketPaperSize(settings), fields: settings.fields, measurementUnit: settings.measurementUnit, issued:labelState === "issued",
+    logoSrc: /^data:image\/(?:png|jpeg|webp);base64,/i.test(logoSrc || "") ? logoSrc : companyTicketLogo
+  }), [settings.widthMm, settings.heightMm, settings.fields, settings.measurementUnit,labelState,logoSrc]);
+  const previewReady = previewMedia?.tickets === previewTickets && previewMedia?.settings === mediaSettings && previewMedia?.labels === pieceLabels;
+  const barcodeFits = mediaSettings.widthMm >= 40 && mediaSettings.heightMm >= 24;
+  const overflow = previewReady && previewOverflow?.media===previewMedia && previewOverflow.width===previewWidth && previewOverflow.number;
+  const canOutput = !busy && !overflow && !!tickets.length && (plainFallback || !["loading", "error", "unavailable", "stale", "changed", "missing", "invalid"].includes(labelState)) && (labelState !== "issued" || barcodeFits);
 
   useEffect(() => { persistTicketSettings(settings); }, [settings]);
+  useEffect(() => {
+    if (!relatedView?.key) return;
+    setSelectedOrderId(relatedView.key);setQuery("");setPreviewPage(0);setShowOrderCode(false);setPickerOpen(false);
+  },[relatedView]);
+  useEffect(() => {
+    const node = previewRef.current;
+    if (!node || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(([entry]) => setPreviewWidth(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     sessionStorage.setItem("glassOrdersManufacturingQuery", query);
   }, [query]);
@@ -11957,28 +12221,105 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
   }, []);
 
   useEffect(() => {
-    if (!settings.printerName) return;
-    const printer = printers.find((item) => item.name === settings.printerName);
-    const detected = detectedPrinterSizeMm(printer);
-    if (detected?.widthMm && detected?.heightMm) {
-      setSettings((current) => ({ ...current, widthMm: Math.round(detected.widthMm * 10) / 10, heightMm: Math.round(detected.heightMm * 10) / 10 }));
-      onNotify?.(`تم قراءة مقاس التذكرة من تعريف الطابعة: ${Math.round(detected.widthMm)} × ${Math.round(detected.heightMm)} مم`);
-    }
-  }, [settings.printerName, printers]);
+    let cancelled = false;
+    if (labelsSupported) loadManufacturingLabels(selectedOrder, tickets)
+      .then((result) => { if (!cancelled) setLabelResult({ ...result, order: selectedOrder }); })
+      .catch(() => { if (!cancelled) setLabelResult({ state: "error", order: selectedOrder }); });
+    return () => { cancelled = true; };
+  }, [selectedOrder, tickets, labelsSupported, labelRetry]);
 
   useEffect(() => {
     let cancelled = false;
-    async function buildQrCodes() {
-      const entries = await Promise.all(tickets.map(async (ticket) => [ticket.id, await qrDataUrl(ticketQrTextForSettings(ticket, settings), settings)]));
-      if (!cancelled) setQrMap(Object.fromEntries(entries));
-    }
-    if (tickets.length) buildQrCodes();
-    else setQrMap({});
+    buildTicketMedia(previewTickets, mediaSettings, pieceLabels)
+      .then((media) => { if (!cancelled) setPreviewMedia({ tickets: previewTickets, settings: mediaSettings, labels: pieceLabels, media }); })
+      .catch(() => { if (!cancelled) setPreviewMedia({ tickets: previewTickets, settings: mediaSettings, labels: pieceLabels, error: true }); });
     return () => { cancelled = true; };
-  }, [tickets, settings.widthMm, settings.heightMm, settings.fields]);
+  }, [previewTickets, mediaSettings, pieceLabels]);
+
+  useEffect(() => {
+    if (!previewReady || previewMedia.error || !previewTickets.length) return;
+    let cancelled = false;
+    async function checkPreview() {
+      await document.fonts?.ready;
+      if (cancelled) return;
+      const cards = [...(previewRef.current?.querySelectorAll(".ticket-card") || [])];
+      let card;
+      for (const item of cards) if (!fitTicketCard(item) && !card) card = item;
+      setPreviewOverflow({ media: previewMedia, width: previewWidth, number: card?.dataset.ticketNumber });
+    }
+    checkPreview();
+    return () => { cancelled = true; };
+  }, [previewReady, previewMedia, previewWidth, previewTickets]);
 
   function patchSettings(patchValue) {
     setSettings((current) => ({ ...current, ...patchValue }));
+  }
+
+  function selectTicketPrinter(printerName) {
+    patchSettings({ printerName });
+  }
+
+  async function issuePieceLabels() {
+    if (busy || labelState !== "unissued" || !canEditOrder?.(selectedOrder) || !barcodeFits) return;
+    const validation = validateOrderForReport(selectedOrder);
+    if (!validation.ok) return onNotify?.(validation.message);
+    setBusy(true);
+    try {
+      const result = await loadManufacturingLabels(selectedOrder, tickets, true);
+      setLabelResult({ ...result, order: selectedOrder });
+      if (result.state === "issued") onLogisticsChange?.();
+      onNotify?.(result.state === "issued" ? "تم إصدار باركود ثابت لكل قطعة." : TICKET_LABEL_MESSAGES[result.state]);
+    } catch (error) {
+      onNotify?.(`تعذر إصدار باركود القطع: ${safeErrorMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function releaseFactory(withdraw = false) {
+    if (busy || !selectedOrder?.id || !canEditOrder?.(selectedOrder)) return;
+    if (!window.confirm(withdraw ? "سحب الطلب من المصنع؟" : "إرسال الطلب المحفوظ للمصنع المحدد كمورد؟")) return;
+    setBusy(true);
+    try {
+      const result = await glassRpc(getSupabaseClient(),"glass_release_factory_job",{
+        in_order:selectedOrder.id,in_revision:selectedOrder.updatedAt,in_withdraw:withdraw
+      });
+      setReleaseState({ orderId:selectedOrder.id,state:result.state });
+      onNotify?.(withdraw ? "تم سحب الطلب من المصنع." : "تم إرسال الطلب للمصنع.");
+    } catch (error) {
+      onNotify?.(error.message === "GLASS_NO_FACTORY_ACCOUNT" ? "المورد المحدد ليس لديه حساب مصنع مفعّل." : scanError(error));
+    } finally { setBusy(false); restoreRendererInputFocus(); }
+  }
+
+  async function voidUnusedLabels() {
+    if (busy || !canEditOrder?.(selectedOrder) || !window.confirm("إلغاء الباركود الحالي؟ تخلص من النسخ المطبوعة قبل إصدار رموز جديدة.")) return;
+    setBusy(true);
+    try {
+      await glassRpc(getSupabaseClient(),"glass_void_unused_labels",{ in_order:selectedOrder.id,in_revision:selectedOrder.updatedAt });
+      setLabelResult({ state:"unissued",order:selectedOrder });
+      setReleaseState(null);
+      setShowOrderCode(false);
+      onLogisticsChange?.();
+      onNotify?.("تم إلغاء الباركود غير المشحون.");
+    } catch (error) {
+      onNotify?.(error.message === "GLASS_ALREADY_DISPATCHED" ? "لا يمكن إلغاء الرموز بعد خروج أي قطعة." : scanError(error));
+    } finally { setBusy(false); restoreRendererInputFocus(); }
+  }
+
+  async function resolvedOutputLabels() {
+    if (labelState !== "issued") return pieceLabels;
+    let result;
+    try {
+      result = await loadManufacturingLabels(selectedOrder, tickets);
+    } catch (error) {
+      setLabelResult({ state: "error", order: selectedOrder });
+      throw error;
+    }
+    if (result.state !== "issued") {
+      setLabelResult({ ...result, order: selectedOrder });
+      throw new Error(TICKET_LABEL_MESSAGES[result.state] || TICKET_LABEL_MESSAGES.stale);
+    }
+    return ticketLabelsByKey(result);
   }
   function patchTicketField(key, checked) {
     if (key === "pieceCode" || key === "measurements") return;
@@ -11989,12 +12330,14 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
   }
 
   async function savePdf() {
-    if (!tickets.length) return onNotify?.("اختر طلباً يحتوي على قطع زجاج أولاً.");
+    if (!canOutput) return;
     const validation = validateOrderForReport(selectedOrder);
     if (!validation.ok) return onNotify?.(validation.message);
     setBusy(true);
     try {
-      await exportTicketsPdf(tickets, qrMap, settings, selectedOrder);
+      const saveTarget = await prepareBrowserSaveTarget(`${ticketPdfFileBase(selectedOrder)}.pdf`, "application/pdf");
+      if (saveTarget?.canceled) return;
+      await exportTicketsPdf(tickets, mediaSettings, selectedOrder, await resolvedOutputLabels(), saveTarget);
     } catch (error) {
       onNotify?.(`تعذر حفظ تذاكر التصنيع: ${safeErrorMessage(error)}`);
     } finally {
@@ -12004,21 +12347,25 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
   }
 
   async function printTickets() {
-    if (!tickets.length) return onNotify?.("اختر طلباً يحتوي على قطع زجاج أولاً.");
+    if (!canOutput) return;
+    const printer = settings.printerName || printers.find((printer) => printer.isDefault)?.name;
+    if (isPdfPrinter(printer)) return savePdf();
     const validation = validateOrderForReport(selectedOrder);
     if (!validation.ok) return onNotify?.(validation.message);
     setBusy(true);
     try {
+      const html = await ticketPrintHtml(tickets, mediaSettings, await resolvedOutputLabels());
       if (window.glassOrdersDesktop?.printHtml) {
         const result = await window.glassOrdersDesktop.printHtml({
-          html: ticketPrintHtml(tickets, qrMap, settings),
+          html,
           printerName: settings.printerName,
-          widthMm: settings.widthMm,
-          heightMm: settings.heightMm
+          ticket: true,
+          ...ticketPaperSize(mediaSettings)
         });
+        if (result?.canceled) return;
         if (!result?.ok) throw new Error(result?.error || "تعذر إرسال التذاكر للطابعة.");
       } else {
-        window.print();
+        await (nativeGlassPrint(html,ticketPdfFileBase(selectedOrder),ticketPaperSize(mediaSettings)) || printBrowserHtml(html,ticketPdfFileBase(selectedOrder)));
       }
       onNotify?.("تم إرسال تذاكر التصنيع للطباعة.");
     } catch (error) {
@@ -12032,22 +12379,26 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
   return (
     <section className="panel manufacturing-panel">
       <div className="panel-head">
-        <div><h2><Factory size={18} /> تذاكر التصنيع</h2><p>اختر طلباً محفوظاً وجهز تذكرة واضحة لكل قطعة زجاج فعلية.</p></div>
+        <div><h2><Factory size={18} /> تذاكر التصنيع</h2></div>
         <div className="actions">
-          <button className="primary" type="button" onClick={printTickets} disabled={busy || !tickets.length}><Printer size={18} />طباعة</button>
-          <button type="button" onClick={savePdf} disabled={busy || !tickets.length}><FileDown size={18} />حفظ PDF</button>
+          <button className="primary" type="button" onClick={printTickets} disabled={!canOutput}><Printer size={18} />طباعة</button>
+          <button type="button" onClick={savePdf} disabled={!canOutput}><FileDown size={18} />حفظ PDF</button>
         </div>
       </div>
       <div className="manufacturing-layout">
-        <aside className="manufacturing-sidebar">
-          <SearchBox value={query} onChange={setQuery} placeholder="بحث برقم الطلب أو العميل أو المورد أو الكود" />
-          <div className="order-pick-list">
-            {filteredOrders.map((order) => (
+        <aside className={`manufacturing-sidebar${pickerOpen ? " is-open" : ""}`}>
+          <button type="button" className="manufacturing-picker-toggle" aria-expanded={pickerOpen} onClick={() => setPickerOpen(!pickerOpen)}><ClipboardList size={17} /><span>{selectedOrder ? displayOrderNo(selectedOrder.orderNo) : "اختيار طلب"}</span><ChevronDown size={16} /></button>
+          <div className="manufacturing-order-picker">
+          <SearchBox value={query} onChange={(v)=>{setPickerPage(0);setQuery(v);}} placeholder="بحث برقم الطلب أو العميل أو المورد أو الكود" />
+          <RecordTools label="طلبات التصنيع" controls={records} filters={orderFilters} onChange={()=>setPickerPage(0)}/>
+          <RecordPages page={pickerIndex} pageSize={40} count={filteredOrders.length} onPage={(n)=>{setPickerPage(n);previewRef.current?.closest(".manufacturing-layout")?.querySelector(".order-pick-list")?.scrollTo(0,0);}}/>
+          <div className="order-pick-list" data-view={records.view}>
+            {filteredOrders.slice(pickerIndex*40,(pickerIndex+1)*40).map((order) => (
               <div key={order.id || order.orderNo} className={`order-pick-item ${selectedOrder && (selectedOrder.id === order.id || selectedOrder.orderNo === order.orderNo) ? "active" : ""}`}>
-                <button className="order-pick-select" type="button" onClick={() => setSelectedOrderId(order.id || order.orderNo)}>
+                <button className="order-pick-select" type="button" onClick={() => { setSelectedOrderId(order.id || order.orderNo); setPreviewPage(0); setShowOrderCode(false); setPickerOpen(false); }}>
                   <strong dir="ltr">{displayOrderNo(order.orderNo)}</strong>
-                  <span>{order.customerName || "اسم العميل"}</span>
-                  <small>{order.project || "اسم المشروع"}</small>
+                  <span>{order.customerName || "بدون عميل"}</span>
+                  {records.view==="cards" && <small>{order.project || "بدون مشروع"}</small>}
                 </button>
                 {canEditOrder?.(order) && (
                   <button
@@ -12065,43 +12416,55 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
             ))}
             {!filteredOrders.length && <p className="hint">لا توجد طلبات محفوظة مطابقة.</p>}
           </div>
+          </div>
         </aside>
         <div className="manufacturing-main">
+          <WorkspaceDisclosure title="المقاس والطابعة" icon={Printer} className="ticket-paper-disclosure" aside={<span dir="rtl"><bdi dir="ltr">{mediaSettings.widthMm} × {mediaSettings.heightMm}</bdi> مم</span>}>
           <div className="ticket-settings-grid">
+            <Field label="مقاس الورق"><select aria-label="مقاس الورق" value={TICKET_PRESETS.some(({widthMm,heightMm}) => widthMm === mediaSettings.widthMm && heightMm === mediaSettings.heightMm) ? `${mediaSettings.widthMm}x${mediaSettings.heightMm}` : "custom"} onChange={(event) => {
+              const preset = TICKET_PRESETS.find(({widthMm,heightMm}) => event.target.value === `${widthMm}x${heightMm}`);
+              if (preset) patchSettings(preset);
+              else document.querySelector(".ticket-custom-width")?.focus();
+            }}>{TICKET_PRESETS.map(({widthMm,heightMm}) => <option key={widthMm} value={`${widthMm}x${heightMm}`}>{`\u2066${widthMm} × ${heightMm}\u2069 مم`}</option>)}<option value="custom">مخصص</option></select></Field>
             <Field label="الطابعة">
-              <select value={settings.printerName} onChange={(event) => patchSettings({ printerName: event.target.value })}>
-                <option value="">الطابعة الافتراضية</option>
+              <select value={settings.printerName} onChange={(event) => selectTicketPrinter(event.target.value)}>
+                <option value="">الطابعة الافتراضية {printers.find((printer) => printer.isDefault)?.name}</option>
                 {printers.map((printer) => <option key={printer.name} value={printer.name}>{printer.displayName || printer.name}</option>)}
               </select>
             </Field>
-            <Field label="عرض التيكت (مم)"><input dir="ltr" inputMode="decimal" value={settings.widthMm} onChange={(event) => patchSettings({ widthMm: event.target.value })} /></Field>
-            <Field label="ارتفاع التيكت (مم)"><input dir="ltr" inputMode="decimal" value={settings.heightMm} onChange={(event) => patchSettings({ heightMm: event.target.value })} /></Field>
-            <div className="ticket-summary"><span>{tickets.length} تذكرة</span>{selectedOrder && <strong dir="ltr">{displayOrderNo(selectedOrder.orderNo)}</strong>}</div>
+            <Field label="عرض التذكرة (مم)"><input className="ticket-custom-width" dir="ltr" inputMode="decimal" value={settings.widthMm} onChange={(event) => patchSettings({ widthMm: event.target.value })} onBlur={() => patchSettings({ widthMm: mediaSettings.widthMm })} /></Field>
+            <Field label="ارتفاع التذكرة (مم)"><input dir="ltr" inputMode="decimal" value={settings.heightMm} onChange={(event) => patchSettings({ heightMm: event.target.value })} onBlur={() => patchSettings({ heightMm: mediaSettings.heightMm })} /></Field>
+            <Field label="وحدة مقاس الزجاج">
+              <select value={settings.measurementUnit} onChange={(event) => patchSettings({ measurementUnit: ticketMeasurementUnit(event.target.value) })}>
+                <option value="mm">ملليمتر (مم)</option>
+                <option value="cm">سنتيمتر (سم)</option>
+              </select>
+            </Field>
           </div>
-          <div className="ticket-field-picker" aria-label="حقول التيكت">
-            <label className="ticket-field mandatory"><input type="checkbox" checked readOnly /> كود القطعة</label>
-            <label className="ticket-field mandatory"><input type="checkbox" checked readOnly /> المقاس</label>
-            {TICKET_FIELD_DEFS.map((field) => (
-              <label key={field.key} className="ticket-field">
-                <input
-                  type="checkbox"
-                  checked={!!normalizedTicketFields(settings)[field.key]}
-                  onChange={(event) => patchTicketField(field.key, event.target.checked)}
-                />
-                {field.label}
-              </label>
-            ))}
-          </div>
+          </WorkspaceDisclosure>
+          <WorkspaceDisclosure title="بيانات التذكرة" className="ticket-field-disclosure">
+            <div className="ticket-field-picker">
+              {TICKET_FIELD_DEFS.map((field) => (
+                <label key={field.key} className="ticket-field">
+                  <input
+                    type="checkbox"
+                    checked={!!normalizedTicketFields(settings)[field.key]}
+                    onChange={(event) => patchTicketField(field.key, event.target.checked)}
+                  />
+                  {field.label}
+                </label>
+              ))}
+            </div>
+          </WorkspaceDisclosure>
           {!!hiddenEnabledFields.length && (
             <div className="ticket-size-warning">
-              تعذر إظهار بعض البيانات المحددة بسبب صغر مقاس التيكت: {hiddenEnabledFields.join(", ")}
+              لا يتسع مقاس التذكرة لبعض البيانات: {hiddenEnabledFields.join("، ")}
             </div>
           )}
           {selectedOrder && (
             <div className="selected-order-strip">
-              <span><b>العميل</b>{selectedOrder.customerName || "اسم العميل"}</span>
-              <span><b>المورد</b>{selectedOrder.supplierName || "اسم المورد"}</span>
-              <span><b>المشروع</b>{selectedOrder.project || "اسم المشروع"}</span>
+              <span><b>العميل / المشروع</b><button type="button" className="glass-inline-link" onClick={() => onRelated?.("customers",selectedOrder)}>{[selectedOrder.customerName,selectedOrder.project].filter(Boolean).join(" / ") || "—"}</button></span>
+              <span><b>المورد</b><button type="button" className="glass-inline-link" onClick={() => onRelated?.("suppliers",selectedOrder)}>{selectedOrder.supplierName || "—"}</button></span>
               <span><b>التاريخ</b><strong dir="ltr">{formatStatusDate(resolveOrderIssueDate(selectedOrder))}</strong></span>
               {canEditOrder?.(selectedOrder) && (
                 <button
@@ -12117,8 +12480,43 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
               )}
             </div>
           )}
-          <div className="ticket-preview-scroll">
-            <TicketSheet tickets={tickets} qrMap={qrMap} settings={settings} visibleFields={visibleFields} />
+          {selectedOrder && !!tickets.length && (
+            <div className="ticket-preview-tools">
+              <div className="ticket-summary"><strong dir="ltr">{displayOrderNo(selectedOrder.orderNo)}</strong><span>{tickets.length} تذكرة</span></div>
+              {labelState === "unissued" && canEditOrder?.(selectedOrder) && <button type="button" disabled={busy || !barcodeFits} onClick={issuePieceLabels}><Barcode size={18} />إصدار باركود القطع</button>}
+              {labelState === "issued" && <span className="ticket-label-ready"><CheckCircle2 size={15} />باركود معتمد</span>}
+              {labelState === "issued" && labelResult.orderCode && <button type="button" aria-expanded={showOrderCode} onClick={() => setShowOrderCode(!showOrderCode)}><QrCode size={16} />رمز الطلب</button>}
+              {labelState === "issued" && canEditOrder?.(selectedOrder) && <button type="button" disabled={busy} onClick={() => releaseFactory()}><Factory size={16} />إرسال للمصنع</button>}
+              {labelState === "issued" && canEditOrder?.(selectedOrder) && <button type="button" disabled={busy} onClick={() => releaseFactory(true)} title="سحب من المصنع" aria-label="سحب من المصنع"><XCircle size={16} /></button>}
+              {(labelState === "changed" || labelState === "issued") && canEditOrder?.(selectedOrder) && <button type="button" disabled={busy} onClick={voidUnusedLabels} title="إلغاء باركود غير مشحون" aria-label="إلغاء باركود غير مشحون"><Trash2 size={16} /></button>}
+              {releaseState?.orderId === selectedOrder.id && releaseState.state !== "withdrawn" && <span className="hint">مُرسل للمصنع</span>}
+              {["error","unavailable"].includes(labelState) && <button type="button" onClick={() => { setLabelResult(null); setPlainTicketOrder(null); setLabelRetry((value) => value + 1); }}><RefreshCw size={16} />إعادة المحاولة</button>}
+              {["error","unavailable"].includes(labelState) && !plainFallback && <button type="button" onClick={() => setPlainTicketOrder(selectedOrder)}>استخدام تذاكر بدون باركود</button>}
+              {(plainFallback || labelState === "local") && <span className="hint">تذاكر بدون باركود معتمد</span>}
+              {pageCount > 1 && (
+                <div className="ticket-page-controls" aria-label="صفحات معاينة التذاكر">
+                  <button type="button" title="الصفحة السابقة" aria-label="الصفحة السابقة" disabled={!pageIndex} onClick={() => { setPreviewPage(pageIndex - 1); previewRef.current?.scrollTo(0, 0); }}><ChevronRight size={17} /></button>
+                  <bdi dir="ltr">{pageIndex + 1} / {pageCount}</bdi>
+                  <button type="button" title="الصفحة التالية" aria-label="الصفحة التالية" disabled={pageIndex + 1 >= pageCount} onClick={() => { setPreviewPage(pageIndex + 1); previewRef.current?.scrollTo(0, 0); }}><ChevronLeft size={17} /></button>
+                </div>
+              )}
+            </div>
+          )}
+          {showOrderCode && labelState === "issued" && labelResult.orderCode && <OrderScanCard orderNo={displayOrderNo(selectedOrder.orderNo)} code={labelResult.orderCode} onError={onNotify} />}
+          {!!tickets.length && TICKET_LABEL_MESSAGES[labelState] && <div className="ticket-size-warning" role="status">{TICKET_LABEL_MESSAGES[labelState]}</div>}
+          {!barcodeFits && ["unissued", "issued"].includes(labelState) && <div className="ticket-size-warning">يلزم مقاس تذكرة لا يقل عن 40 × 24 مم لطباعة الباركود.</div>}
+          {previewReady && previewMedia.error && <div className="ticket-size-warning" role="alert">تعذر تجهيز رموز المعاينة.</div>}
+          {overflow && (
+            <div className="ticket-size-warning" role="status">{ticketFitMessage(previewOverflow.number)}</div>
+          )}
+          <div className="ticket-preview-scroll" ref={previewRef}>
+            <TicketSheet
+              tickets={previewTickets}
+              media={previewReady ? previewMedia.media : undefined}
+              settings={mediaSettings}
+              visibleFields={visibleFields}
+              scale={previewWidth ? Math.min(previewTickets.length === 1 ? 830 : 560, Math.max(1,previewWidth - 5),window.innerHeight*.55*mediaSettings.widthMm/mediaSettings.heightMm) / (mediaSettings.widthMm * 96 / 25.4) : 1}
+            />
           </div>
         </div>
       </div>
@@ -12126,52 +12524,27 @@ function ManufacturingView({ data, onNotify, onOpen, canEditOrder }) {
   );
 }
 
-function TicketSheet({ tickets, qrMap, settings, visibleFields = ticketVisibleFields(settings) }) {
-  const style = ticketLayoutStyle(settings);
+function OrderScanCard({ orderNo, code, onError }) {
+  const contents = useRef(null);
+  async function print() {
+    if (!contents.current?.querySelector("img")) throw new Error("رمز الطلب قيد التجهيز.");
+    const html = `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><style>
+      @page{size:100mm 50mm;margin:3mm}body{margin:0;font:14px Tahoma,Arial,sans-serif;color:#111}h2{margin:0 0 6px}
+      .glass-scan-code{display:flex;align-items:center;gap:6px}.glass-scan-code img:first-child{width:22mm}.glass-scan-code img:nth-child(2){width:42mm;height:10mm}
+      </style><body>${contents.current.innerHTML}</body></html>`;
+    return printLogisticsDocument(html,window.glassOrdersDesktop?.printHtml
+      ? (markup) => window.glassOrdersDesktop.printHtml({html:markup,widthMm:100,heightMm:50}) : undefined,{widthMm:100,heightMm:50});
+  }
+  return <div className="ticket-order-code"><div ref={contents}><h3><bdi>{orderNo}</bdi></h3><ScanCode code={code} /></div><button type="button" onClick={() => print().catch((error) => onError?.(safeErrorMessage(error)))}><Printer size={16} />طباعة رمز الطلب</button></div>;
+}
+
+function TicketSheet({ tickets, media, settings, visibleFields = ticketVisibleFields(settings), scale = 1 }) {
   return (
-    <div className="ticket-sheet" style={style}>
-      {tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} qrSrc={visibleFields.qrCode ? qrMap[ticket.id] : ""} settings={settings} visibleFields={visibleFields} />)}
-      {!tickets.length && <p className="hint">Select a saved order to preview tickets.</p>}
+    <div className="ticket-sheet" style={ticketLayoutStyle(settings)}>
+      {tickets.map((ticket) => <TicketCard key={ticket.id} ticket={ticket} media={media?.[ticket.id]} settings={settings} visibleFields={visibleFields} scale={scale} />)}
+      {!tickets.length && <p className="hint">لا توجد تذاكر لهذا الطلب.</p>}
     </div>
   );
-}
-
-function ticketLayoutMetrics(settings = {}) {
-  const widthMm = numberValue(settings.widthMm, 90);
-  const heightMm = numberValue(settings.heightMm, 55);
-  const minSide = Math.max(10, Math.min(widthMm, heightMm));
-  const tier = ticketSizeTier(settings);
-  const tiny = tier === "tiny";
-  const compact = tier === "compact";
-  return {
-    widthMm,
-    heightMm,
-    qrMm: tiny ? 0 : compact ? Math.max(8.5, Math.min(12, heightMm * 0.55, widthMm * 0.24)) : Math.max(12, Math.min(22, minSide * 0.34)),
-    codeMm: tiny ? Math.max(2.2, Math.min(3.4, heightMm * 0.2, widthMm * 0.095)) : Math.max(3.6, Math.min(7.2, minSide * 0.12)),
-    bodyMm: tiny ? Math.max(0.95, Math.min(1.18, heightMm * 0.072)) : Math.max(1.75, Math.min(3.15, minSide * 0.05)),
-    measurementMm: tiny ? Math.max(1.25, Math.min(1.7, heightMm * 0.105)) : Math.max(2.25, Math.min(4.65, minSide * 0.074)),
-    labelMm: tiny ? Math.max(0.72, Math.min(0.95, heightMm * 0.058)) : Math.max(1.15, Math.min(1.9, minSide * 0.032)),
-    gapMm: tiny ? Math.max(0.16, Math.min(0.32, minSide * 0.02)) : Math.max(0.45, Math.min(1.25, minSide * 0.022)),
-    paddingMm: tiny ? Math.max(0.42, Math.min(0.65, minSide * 0.038)) : compact ? 0.95 : 1.45,
-    tier,
-    tiny
-  };
-}
-
-function ticketLayoutStyle(settings = {}) {
-  const metrics = ticketLayoutMetrics(settings);
-  return {
-    "--ticket-w": `${metrics.widthMm}mm`,
-    "--ticket-h": `${metrics.heightMm}mm`,
-    "--ticket-qr": `${metrics.qrMm}mm`,
-    "--ticket-code-size": `${metrics.codeMm}mm`,
-    "--ticket-body-size": `${metrics.bodyMm}mm`,
-    "--ticket-measurement-size": `${metrics.measurementMm}mm`,
-    "--ticket-label-size": `${metrics.labelMm}mm`,
-    "--ticket-gap": `${metrics.gapMm}mm`,
-    "--ticket-padding": `${metrics.paddingMm}mm`,
-    "--ticket-counter-size": `${Math.max(0.82, metrics.bodyMm * (metrics.tiny ? 0.8 : 0.76))}mm`
-  };
 }
 
 function ticketDescriptionForSettings(ticket, visibleFields) {
@@ -12183,7 +12556,6 @@ function ticketDescriptionForSettings(ticket, visibleFields) {
 function ticketExtraItems(ticket, visibleFields) {
   const payload = ticket.qrPayload || {};
   return [
-    visibleFields.orderNo ? ["رقم الطلب", payload.orderNo || displayOrderNo(ticket.order?.orderNo)] : null,
     visibleFields.customerName ? ["العميل", payload.customer || ticket.order?.customerName || ""] : null,
     visibleFields.supplierName ? ["المورد", payload.supplier || ticket.order?.supplierName || ""] : null,
     visibleFields.projectName ? ["المشروع", payload.project || ticket.order?.project || ""] : null,
@@ -12199,50 +12571,64 @@ function ticketExtraValueDir(label, value) {
   return /[A-Za-z]/.test(text) || /^[\d\s\-_/.:×+()]+$/.test(text) ? "ltr" : "rtl";
 }
 
-function TicketCard({ ticket, qrSrc, settings, visibleFields = ticketVisibleFields(settings) }) {
+function TicketCard({ ticket, media, settings, visibleFields = ticketVisibleFields(settings), scale = 1 }) {
   const tier = visibleFields.tier || ticketSizeTier(settings);
   const description = ticketDescriptionForSettings(ticket, visibleFields);
   const extras = ticketExtraItems(ticket, visibleFields);
+  const dimensions = ticketDimensions(ticket.widthMm, ticket.heightMm, settings.measurementUnit);
+  const layerDimensions = ticketLayerDimensions(ticket, settings.measurementUnit);
+  const { qrSrc, barcodeSrc, scanCode } = media || {};
+  const hasQr = !!qrSrc;
   const hasCounters = visibleFields.orderCounter || visibleFields.rowCounter;
   return (
-    <article className={["ticket-card", `ticket-${tier}`, qrSrc ? "" : "no-qr"].filter(Boolean).join(" ")} lang="ar" dir="rtl">
+    <article className={`ticket-card ticket-${tier}`} style={scale === 1 ? undefined : {zoom:scale}} data-ticket-number={ticket.orderPieceIndex + 1} lang="ar" dir="rtl">
       <div className="ticket-top">
-        {qrSrc && <div className="ticket-qr"><img src={qrSrc} alt="" /></div>}
-        <div className="ticket-code-block">
-          <strong className="ticket-code" lang="en" dir="ltr">{visibleFields.pieceCode ? ticket.code : ""}</strong>
+        {media?.inkLogo && <img className="ticket-company" src={media.inkLogo} alt="HGAD" />}
+        <div className="ticket-identity"><strong className="ticket-code" dir="auto">{ticket.code}</strong>
+          {visibleFields.orderNo && <bdi className="ticket-order-no" dir="ltr">{ticket.qrPayload.orderNo}</bdi>}</div>
+      </div>
+      <div className={`ticket-content${hasQr ? " has-qr" : ""}`}>
+        <div className="ticket-body" dir="rtl">
+          <strong className="ticket-measurement" dir="rtl"><bdi dir="ltr">{dimensions.width} × {dimensions.height}</bdi> <span className="measurement-unit" dir="rtl">{dimensions.unit}</span></strong>
+          {!!layerDimensions.length && <div className="ticket-layer-sizes">{layerDimensions.map((layer, index) => (
+            <span key={index}>طبقة {index + 1}: <bdi dir="ltr">{layer.width} × {layer.height}</bdi> <span dir="rtl">{layer.unit}</span></span>
+          ))}</div>}
+          {description && <p className="ticket-description"><ArabicMixedText value={description} /></p>}
+          {!!extras.length && (
+            <div className="ticket-extra">
+              {extras.map(([label, value]) => {
+                const valueDir = ticketExtraValueDir(label, value);
+                return (
+                  <span className="ticket-extra-item" key={label}>
+                    <b className="ticket-extra-label">{label}</b>
+                    <bdi className="ticket-extra-value" dir={valueDir} lang={valueDir === "ltr" ? "en" : "ar"}>{value}</bdi>
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
+        {hasQr && <div className="ticket-qr">{qrSrc && <img src={qrSrc} alt="رمز QR" />}</div>}
       </div>
-      <div className="ticket-body">
-        {description && <p className="ticket-description" dir="rtl"><bdi><ArabicMixedText value={description} /></bdi></p>}
-        {visibleFields.measurements && <MeasurementMm className="ticket-measurement" width={ticket.widthMm} height={ticket.heightMm} />}
-        {!!extras.length && (
-          <div className="ticket-extra">
-            {extras.map(([label, value]) => {
-              const valueDir = ticketExtraValueDir(label, value);
-              return (
-                <span className="ticket-extra-item" key={label}>
-                  <b className="ticket-extra-label" lang="ar" dir="rtl">{label}</b>
-                  <bdi className="ticket-extra-value" dir={valueDir} lang={valueDir === "ltr" ? "en" : "ar"}>{value}</bdi>
-                </span>
-              );
-            })}
-          </div>
-        )}
-      </div>
-      {hasCounters && (
-        <div className="ticket-counters">
-          {visibleFields.orderCounter ? (
-            <div className="ticket-counter order-counter">
-              <span>إجمالي الطلب</span>
-              <strong dir="rtl"><bdi dir="ltr">{ticket.orderPieceIndex + 1}</bdi><em>من</em><bdi dir="ltr">{ticket.totalPieces}</bdi></strong>
+      {(hasCounters || barcodeSrc) && (
+        <div className={`ticket-footer${barcodeSrc ? " has-barcode" : ""}`}>
+          {hasCounters && (
+            <div className="ticket-counters">
+              {visibleFields.orderCounter ? (
+                <div className="ticket-counter">
+                  <span>الطلب</span>
+                  <strong dir="ltr">{ticket.orderPieceIndex + 1}/{ticket.totalPieces}</strong>
+                </div>
+              ) : <span />}
+              {visibleFields.rowCounter ? (
+                <div className="ticket-counter">
+                  <span>البند</span>
+                  <strong dir="ltr">{ticket.rowPieceIndex + 1}/{ticket.rowQuantity}</strong>
+                </div>
+              ) : <span />}
             </div>
-          ) : <span />}
-          {visibleFields.rowCounter ? (
-            <div className="ticket-counter row-counter">
-              <span>إجمالي البند</span>
-              <strong dir="rtl"><bdi dir="ltr">{ticket.rowPieceIndex + 1}</bdi><em>من</em><bdi dir="ltr">{ticket.rowQuantity}</bdi></strong>
-            </div>
-          ) : <span />}
+          )}
+          {barcodeSrc && <div className="ticket-barcode" dir="ltr"><img src={barcodeSrc} alt="باركود القطعة" /><bdi>{scanCode}</bdi></div>}
         </div>
       )}
     </article>
@@ -12761,9 +13147,9 @@ function PanelDrawingPreview({ row, panel, panelIndex }) {
 
 const ORDERS_STATUS_UI_STATE_KEY = "glassOrders.ordersStatus.ui.v1";
 
-function readOrdersStatusUiState() {
+function readOrdersStatusUiState(key = ORDERS_STATUS_UI_STATE_KEY) {
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(ORDERS_STATUS_UI_STATE_KEY) || "{}");
+    const parsed = JSON.parse(sessionStorage.getItem(key) || "{}");
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};
@@ -12800,18 +13186,48 @@ function formatReceiptHistoryTime(value) {
   return Number.isNaN(date.getTime()) ? String(value || "-") : date.toLocaleString("ar-EG");
 }
 
-function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, onEditSupplierCost = () => {}, onDeleteOrder, onPreview }) {
-  const initialUiState = useMemo(readOrdersStatusUiState, []);
+function ShipmentProgress({ shipment }) {
+  if (!shipment?.in_transit && !shipment?.damaged) return null;
+  return <span className="shipment-progress">{shipment.in_transit > 0 && <span><Truck size={13} />في الطريق: {shipment.in_transit}</span>}{shipment.damaged > 0 && <span>تالف: {shipment.damaged}</span>}</span>;
+}
+
+const orderFilters = [["","كل الحالات"],["approved","معتمدة لدى المورد"],...ORDER_STATUS_DEFS.map(({value,label})=>[value,label])];
+function orderMatchesStatus(order,filter) {
+  if (!filter) return true;
+  return filter==="approved" ? orderStatusDef(order.status).payable : normalizeOrderStatus(order.status)===filter;
+}
+
+function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onRelated, onUpdateOrder, onEditSupplierCost = () => {}, onDeleteOrder, onPreview, onReceiveScan, library=false, onCopy, onOrderPreview }) {
+  const stateKey = library ? "glass.orders.library" : ORDERS_STATUS_UI_STATE_KEY;
+  const initialUiState = useMemo(()=>readOrdersStatusUiState(stateKey),[stateKey]);
+  const records = useRecords(library ? "library" : "status",initialUiState.sort||"recent",library?"cards":"list",initialUiState.filter);
+  const tiles = library || records.view==="cards";
+  const [page,setPage] = useState(initialUiState.page || 0);
+  const pageSize = 30;
   const supplierNames = useMemo(() => uniqueValues([...data.suppliers.map((supplier) => supplier.name), ...data.orders.map((order) => order.supplierName || "بدون مورد")]), [data]);
   const statusScrollRef = useRef(null);
   const [query, setQuery] = useState(initialUiState.query || "");
   const deferredQuery = useDeferredValue(query);
   const [selectedSuppliers, setSelectedSuppliers] = useState(Array.isArray(initialUiState.selectedSuppliers) ? initialUiState.selectedSuppliers : []);
-  const [selectedStatuses, setSelectedStatuses] = useState(Array.isArray(initialUiState.selectedStatuses) ? initialUiState.selectedStatuses : ["ordered", "fabrication", "ready", "partial"]);
+  const [selectedStatuses, setSelectedStatuses] = useState(library ? [] : Array.isArray(initialUiState.selectedStatuses) ? initialUiState.selectedStatuses : ["ordered", "fabrication", "ready", "partial"]);
   const [dateFrom, setDateFrom] = useState(initialUiState.dateFrom || "");
   const [dateTo, setDateTo] = useState(initialUiState.dateTo || "");
   const [showCosts, setShowCosts] = useState(initialUiState.showCosts === true);
   const [selectedOrderKey, setSelectedOrderKey] = useState(initialUiState.selectedOrderKey || "");
+  useEffect(() => {
+    const open = ({detail}) => {
+      if (!detail?.code) return;
+      setQuery(detail.code);
+      setSelectedOrderKey(detail.key);
+      setSelectedSuppliers([]);
+      setSelectedStatuses([]);
+      setDateFrom("");
+      setDateTo("");
+      statusScrollRef.current?.scrollTo(0,0);
+    };
+    window.addEventListener("glass-open-order-result",open);
+    return () => window.removeEventListener("glass-open-order-result",open);
+  }, []);
   const [collectedDrafts, setCollectedDrafts] = useState({});
   const [documentDrafts, setDocumentDrafts] = useState({});
   const [receiptDialogOrder, setReceiptDialogOrder] = useState(null);
@@ -12821,24 +13237,36 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
   const selectedStatusSet = useMemo(() => new Set(selectedStatuses), [selectedStatuses]);
   const canViewCosts = canCurrentUserViewCosts(currentUser);
   const costsVisible = canViewCosts && showCosts;
-  const visibleOrders = useMemo(() => data.orders.filter((order) => {
+  const terms = useMemo(()=>normalizeSearch(deferredQuery).split(" ").filter(Boolean),[deferredQuery]);
+  const visibleOrders = useMemo(() => sortedOrders(data.orders.filter((order) => {
     const status = normalizeOrderStatus(order.status);
     const supplierAllowed = selectedSupplierSet.size === 0 || selectedSupplierSet.has(order.supplierName || "بدون مورد");
     const statusAllowed = selectedStatusSet.size === 0 || selectedStatusSet.has(status);
     const dateAllowed = (!dateFrom || String(order.date || "") >= dateFrom) && (!dateTo || String(order.date || "") <= dateTo);
-    return supplierAllowed
-      && statusAllowed
-      && dateAllowed
-      && matchesQuery(deferredQuery, order.orderNo, order.documentId, order.supplierName, order.customerName, order.project, order.code, order.notes, statusLabel(status), ...(order.rows || []).flatMap((row) => [row.code, rowDescription(row)]));
-  }), [data.orders, deferredQuery, selectedSupplierSet, selectedStatusSet, dateFrom, dateTo]);
-  const report = useMemo(() => buildOrderStatusReport(visibleOrders, selectedSuppliers, { showCosts: costsVisible }), [visibleOrders, selectedSuppliers, costsVisible]);
+    if (!supplierAllowed || !statusAllowed || !dateAllowed || (library && !orderMatchesStatus(order,records.filter))) return false;
+    if (!terms.length) return true;
+    const fields = normalizeSearch([order.orderNo,displayOrderNo(order.orderNo),order.documentId,order.date,formatStatusDate(order.date),order.supplierName,order.customerName,order.project,order.code,order.notes,statusLabel(status)].join(" "));
+    let details;
+    return terms.every((term) => fields.includes(term) ||
+      (details ??= normalizeSearch((order.rows||[]).map((row)=>[row.code,rowDescription(row)].join(" ")).join(" "))).includes(term));
+  }), records.sort), [data.orders,terms,selectedSupplierSet,selectedStatusSet,dateFrom,dateTo,library,records.filter,records.sort]);
+  const currentPage = Math.min(page,Math.max(0,Math.ceil(visibleOrders.length/pageSize)-1));
+  const shownOrders = tiles ? visibleOrders.slice(currentPage*pageSize,(currentPage+1)*pageSize) : visibleOrders;
+  const report = useMemo(()=>library ? null : buildOrderStatusReport(visibleOrders,selectedSuppliers,{showCosts:costsVisible}),[library,visibleOrders,selectedSuppliers,costsVisible]);
+  const makeReport = () => report ?? buildOrderStatusReport(visibleOrders, selectedSuppliers, { showCosts: costsVisible });
+  const lastFilter = useRef(null);
+  useEffect(()=>{
+    const filterKey = JSON.stringify([query,selectedSuppliers,selectedStatuses,dateFrom,dateTo,records.filter,records.sort,records.view]);
+    if (lastFilter.current!==null && lastFilter.current!==filterKey) {setPage(0); statusScrollRef.current?.scrollTo(0,0);}
+    lastFilter.current = filterKey;
+  },[query,selectedSuppliers,selectedStatuses,dateFrom,dateTo,records.filter,records.sort,records.view]);
   const costSummary = useMemo(() => costsVisible
     ? buildFilteredSupplierCostSubtotals(visibleOrders, {
       getCost: (order) => orderTotals(order).supplierCost,
       filter: isOrderPayableForSupplier
     })
     : null, [visibleOrders, costsVisible]);
-  const receiptHistoryGroups = useMemo(() => visibleOrders.map((order) => ({
+  const receiptHistoryGroups = useMemo(() => (library ? [] : visibleOrders).map((order) => ({
     order,
     items: (order.rows || [])
       .flatMap((row) => normalizeReceiptHistory(row.receiptHistory).map((item, historyIndex) => ({
@@ -12848,11 +13276,11 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
         historyIndex
       })))
       .sort((first, second) => String(second.recordedAt || "").localeCompare(String(first.recordedAt || "")))
-  })).filter((group) => group.items.length > 0), [visibleOrders]);
+  })).filter((group) => group.items.length > 0), [visibleOrders,library]);
 
   useEffect(() => {
-    sessionStorage.setItem(ORDERS_STATUS_UI_STATE_KEY, JSON.stringify({
-      query,
+    sessionStorage.setItem(stateKey, JSON.stringify({
+      query, page:currentPage, filter:records.filter,sort:records.sort,
       selectedSuppliers,
       selectedStatuses,
       dateFrom,
@@ -12862,7 +13290,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
       scrollLeft: statusScrollRef.current?.scrollLeft || 0,
       scrollTop: statusScrollRef.current?.scrollTop || 0
     }));
-  }, [query, selectedSuppliers, selectedStatuses, dateFrom, dateTo, showCosts, selectedOrderKey]);
+  }, [stateKey,query, selectedSuppliers, selectedStatuses, dateFrom, dateTo, showCosts, selectedOrderKey,currentPage,records.filter,records.sort]);
 
   useEffect(() => {
     const node = statusScrollRef.current;
@@ -12875,8 +13303,8 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
       node.scrollLeft += event.deltaY;
     }
     function rememberScroll() {
-      const current = readOrdersStatusUiState();
-      sessionStorage.setItem(ORDERS_STATUS_UI_STATE_KEY, JSON.stringify({
+      const current = readOrdersStatusUiState(stateKey);
+      sessionStorage.setItem(stateKey, JSON.stringify({
         ...current,
         scrollLeft: node.scrollLeft,
         scrollTop: node.scrollTop
@@ -12944,8 +13372,8 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
 
   function openOrderEditor(order) {
     setSelectedOrderKey(rowKeyForOrder(order));
-    const current = readOrdersStatusUiState();
-    sessionStorage.setItem(ORDERS_STATUS_UI_STATE_KEY, JSON.stringify({
+    const current = readOrdersStatusUiState(stateKey);
+    sessionStorage.setItem(stateKey, JSON.stringify({
       ...current,
       scrollLeft: statusScrollRef.current?.scrollLeft || 0,
       scrollTop: statusScrollRef.current?.scrollTop || 0,
@@ -13008,15 +13436,18 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
         <div className="status-workspace-commandbar">
           <SearchBox value={query} onChange={setQuery} placeholder="بحث بالمورد / العميل / رقم الطلب / رقم الإذن" />
           <div className="status-workspace-actions">
-            <button type="button" title="معاينة التقرير" onClick={() => onPreview(report)}><Eye size={17} /><span>معاينة</span></button>
-            <button type="button" title="حفظ التقرير PDF" onClick={() => exportOrderStatusPdf(report, currentUser, logoSrc)}><FileDown size={17} /><span>PDF</span></button>
-            <button type="button" title="حفظ التقرير Excel" onClick={() => exportOrderStatusExcel(report, currentUser)}><FileSpreadsheet size={17} /><span>Excel</span></button>
+            <button type="button" title="معاينة التقرير" onClick={() => onPreview(makeReport())}><Eye size={17} /><span>معاينة</span></button>
+            <button type="button" title="حفظ التقرير PDF" onClick={() => exportOrderStatusPdf(makeReport(), currentUser, logoSrc)}><FileDown size={17} /><span>PDF</span></button>
+            <button type="button" title="حفظ التقرير Excel" onClick={() => exportOrderStatusExcel(makeReport(), currentUser)}><FileSpreadsheet size={17} /><span>Excel</span></button>
           </div>
         </div>
+        {!IS_STATUS_VARIANT && <RecordTools label="الطلبات" controls={records} filters={library?orderFilters:null}>
+          {tiles && <RecordPages page={currentPage} pageSize={pageSize} count={visibleOrders.length} onPage={(n)=>{setPage(n);statusScrollRef.current?.scrollTo(0,0);}}/>}
+        </RecordTools>}
         <WorkspaceDisclosure title="تصفية الطلبات" icon={SlidersHorizontal} className="status-workspace-filters" aside={<bdi>{visibleOrders.length} طلب</bdi>}>
           <div className="status-filters">
             <MultiChoice label="الموردين" options={supplierNames.length ? supplierNames : ["بدون مورد"]} selected={selectedSuppliers} onChange={setSelectedSuppliers} allLabel="كل الموردين" />
-            <MultiChoice label="الحالات" options={ORDER_STATUS_DEFS.map((status) => status.value)} optionLabel={statusLabel} selected={selectedStatuses} onChange={setSelectedStatuses} allLabel="كل الحالات" />
+            {!library && <MultiChoice label="الحالات" options={ORDER_STATUS_DEFS.map((status) => status.value)} optionLabel={statusLabel} selected={selectedStatuses} onChange={setSelectedStatuses} allLabel="كل الحالات" />}
             <label className="status-date-filter">من<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
             <label className="status-date-filter">إلى<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
             {canViewCosts && (
@@ -13029,14 +13460,14 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
         </WorkspaceDisclosure>
       </section>
 
-      <section className="panel status-table-panel">
-        <div className="status-table-scroll" ref={statusScrollRef}>
-          <div className={`status-table ${costsVisible ? "with-cost" : "without-cost"}`}>
-            <div className="status-row status-head">
+      <section className={tiles?"order-collection":"panel status-table-panel"}>
+        <div className={tiles?"order-feed":"status-table-scroll"} ref={statusScrollRef}>
+          <div data-view={records.view} className={tiles?"record-grid library-grid":`status-table ${costsVisible ? "with-cost" : "without-cost"}`}>
+            {!tiles && <div className="status-row status-head">
               <span>رقم داخلي</span><span>رقم إذن المورد</span><span>المورد</span><span>العميل / المشروع</span><span>نوع الزجاج / البيان</span><span>التاريخ</span><span>الحالة</span><span>المستلم / المتبقي</span><span>اختصارات</span>{costsVisible && <span>تكلفة المورد</span>}<span>إجراءات</span>
-            </div>
+            </div>}
             {visibleOrders.length === 0 && <p className="hint padded">لا توجد طلبات مطابقة للفلاتر.</p>}
-            {visibleOrders.map((order) => {
+            {shownOrders.map((order) => {
               const status = normalizeOrderStatus(order.status);
               const rowKey = rowKeyForOrder(order);
               const totals = orderTotals(order);
@@ -13044,13 +13475,20 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
               const collectedPieces = orderCollectedPieces(order);
               const remainingPieces = orderRemainingPieces(order);
               const collectionLocked = ["pricing", "cancelled"].includes(status);
+              const shipment = data.logistics?.[order.id];
               const collectedDraftValue = Object.prototype.hasOwnProperty.call(collectedDrafts, rowKey) ? collectedDrafts[rowKey] : (collectedPieces || "");
               const documentDraftValue = Object.prototype.hasOwnProperty.call(documentDrafts, rowKey) ? documentDrafts[rowKey] : (order.documentId || "");
               return (
-                <div className={selectedOrderKey === rowKey ? "status-row selected" : "status-row"} key={rowKey}>
+                <article className={(tiles?"library-order":"status-row")+(selectedOrderKey===rowKey?" selected":"")} key={rowKey}>
+                  {tiles && <header><strong dir="ltr">{displayOrderNo(order.orderNo)}</strong><span className={statusClassName(status)}>{statusLabel(status)}</span><time dir="ltr">{formatStatusDate(order.date)}</time></header>}
+                  {!tiles &&
                   <strong dir="ltr">{displayOrderNo(order.orderNo)}</strong>
+                  }
+                  {tiles && <div className="order-volume">{money(totals.pieces)} قطعة · {square(totals.area)} م²</div>}
+                  {tiles && <span className="permit-label">إذن المورد</span>}
                   <input
                     className="status-document-input"
+                    aria-label={`إذن المورد ${displayOrderNo(order.orderNo)}`}
                     dir="ltr"
                     value={documentDraftValue}
                     onChange={(event) => editDocumentDraft(order, event.target.value)}
@@ -13060,15 +13498,17 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
                     }}
                     placeholder={displayOrderNo(order.orderNo)}
                   />
-                  <span>{order.supplierName || "بدون مورد"}</span>
-                  <span>{order.customerName || "بدون عميل"} / {order.project || "بدون مشروع"}</span>
-                  <GlassTypeBreakdown order={order} />
-                  <span className="status-date" dir="ltr">{formatStatusDate(order.date)}</span>
+                  <span className="order-supplier">{tiles && "المورد: "}<button type="button" className="glass-inline-link" disabled={!order.supplierId && !order.supplierName} onClick={() => onRelated?.("suppliers",order)}>{order.supplierName || "بدون مورد"}</button></span>
+                  <span className="order-buyer"><button type="button" className="glass-inline-link" disabled={!order.customerId && !order.customerName} onClick={() => onRelated?.("customers",order)}>{order.customerName || "بدون عميل"} / {order.project || "بدون مشروع"}</button><ShipmentProgress shipment={shipment} /></span>
+                  {tiles ? <details className="library-glass"><summary>بيان الزجاج ({glassGroups.length})</summary><GlassTypeBreakdown order={order} /></details> : <><GlassTypeBreakdown order={order} />
+                  <span className="status-date" dir="ltr">{formatStatusDate(order.date)}</span></>}
                   <select value={status} aria-label={`حالة ${displayOrderNo(order.orderNo)}`} onChange={(event) => changeWorkflowStatus(order, event.target.value)}>
                     {ORDER_STATUS_DEFS.map((item) => <option key={item.value} value={item.value}>{compactStatusLabel(item.value)}</option>)}
                   </select>
                   <div className="collection-control">
-                    {glassGroups.length > 1 ? (
+                    {shipment?.tracked ? (
+                      <button type="button" className="tiny receipt-open-button" onClick={onReceiveScan}><Barcode size={15} />استلام بالمسح</button>
+                    ) : glassGroups.length > 1 ? (
                       <button type="button" className="tiny receipt-open-button" disabled={collectionLocked || remainingPieces <= 0} onClick={() => setReceiptDialogOrder(order)}>
                         استلام جزئي من المورد
                       </button>
@@ -13077,6 +13517,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
                         dir="ltr"
                         inputMode="decimal"
                         value={collectedDraftValue}
+                        aria-label={`العدد المستلم ${displayOrderNo(order.orderNo)}`}
                         onChange={(event) => editCollectedDraft(order, event.target.value)}
                         onBlur={(event) => commitCollectedDraft(order, event.currentTarget.value)}
                         onKeyDown={(event) => {
@@ -13089,11 +13530,11 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
                     <span>مستلم {money(collectedPieces)}</span>
                     <span>متبقي {money(remainingPieces)}</span>
                   </div>
-                  <div className="status-checks">
+                  {!tiles && <div className="status-checks">
                     <label><input type="checkbox" checked={status === "collected"} onChange={(event) => setSpecialStatus(order, event.target.checked, "collected")} />تم الاستلام</label>
                     <label><input type="checkbox" checked={status === "pricing"} onChange={(event) => setSpecialStatus(order, event.target.checked, "pricing")} />تسعير فقط</label>
                     <label><input type="checkbox" checked={status === "cancelled"} onChange={(event) => setSpecialStatus(order, event.target.checked, "cancelled")} />ملغي</label>
-                  </div>
+                  </div>}
                   {costsVisible && (
                     <span className={isOrderPayableForSupplier(order) ? "payable yes" : "payable no"}>
                       {isOrderPayableForSupplier(order) ? money(totals.supplierCost) : "غير مستحق"}
@@ -13101,11 +13542,19 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
                     </span>
                   )}
                   <div className="status-actions">
+                    {tiles && <>
+                      <button type="button" title="معاينة الطلب" aria-label="معاينة الطلب" onClick={()=>onOrderPreview(order)}><Eye size={16}/></button>
+                      <button type="button" title="نسخ كطلب جديد" aria-label="نسخ كطلب جديد" onClick={()=>onCopy(order)}><Copy size={16}/></button>
+                      <button type="button" title="PDF" aria-label="PDF" onClick={()=>exportOrderPdf(order,currentUser,logoSrc)}><FileDown size={16}/></button>
+                      <button type="button" title="Excel" aria-label="Excel" onClick={()=>exportOrderExcel(order)}><FileSpreadsheet size={16}/></button>
+                      {library && <button type="button" title="حالة الطلب وسجل الاستلام" aria-label="حالة الطلب وسجل الاستلام" onClick={()=>onRelated("orders",order)}><ClipboardList size={16}/></button>}
+                    </>}
+                    <button type="button" className="tiny icon-button" title="تذاكر التصنيع" aria-label="تذاكر التصنيع" onClick={() => onRelated?.("manufacturing",order)}><Barcode size={15} /></button>
                     {canViewCosts && canCurrentUserEditOrder(currentUser, order) && <button className="tiny icon-button" title="تعديل فاتورة المورد" aria-label="تعديل فاتورة المورد" onClick={() => onEditSupplierCost(order)}><BadgeDollarSign size={15} /></button>}
                     {canCurrentUserEditOrder(currentUser, order) && <button className="tiny icon-button" title="تعديل الطلب" aria-label="تعديل الطلب" onClick={() => openOrderEditor(order)}><Pencil size={15} /></button>}
                     <button className="tiny icon-button danger solid-danger" title="حذف الطلب" aria-label="حذف الطلب" onClick={(event) => onDeleteOrder(order, event.currentTarget)}><Trash2 size={15} /></button>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
@@ -13153,7 +13602,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
                             {" — "}{formatReceiptHistoryTime(item.correctedAt)}
                           </small>
                         )}
-                        {orderGlassTypeGroups(order).length > 1 && canCurrentUserCorrectReceipt(currentUser, order) && (
+                        {!data.logistics?.[order.id]?.tracked && orderGlassTypeGroups(order).length > 1 && canCurrentUserCorrectReceipt(currentUser, order) && (
                           <button
                             type="button"
                             className="tiny receipt-correction-button"
@@ -13176,7 +13625,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
         </section>
       )}
 
-      <section className="panel">
+      {report && <section className="panel">
         <div className="panel-head">
           <div>
             <h2>ملخص تقرير الحالة الحالي</h2>
@@ -13185,7 +13634,7 @@ function OrdersStatusView({ data, currentUser, logoSrc, onOpen, onUpdateOrder, o
           <span className="status-chip warning">{report.rows.length} بند</span>
         </div>
         <OrderStatusMiniTable report={report} currentUser={currentUser} />
-      </section>
+      </section>}
       {receiptDialogOrder && (
         <MultiGlassReceiptDialog
           order={receiptDialogOrder}
@@ -13929,6 +14378,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
   const [browserServerBusy, setBrowserServerBusy] = useState(false);
   const [botStatus, setBotStatus] = useState({ running: false });
   const [botSettings, setBotSettings] = useState(() => readBrowserBotSettings());
+  const [botCredential,setBotCredential] = useState("");
   const [reportSaveSettings, setReportSaveSettings] = useState(readReportSaveSettings);
   const [busy, setBusy] = useState(false);
 
@@ -14194,6 +14644,19 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
       setBusy(false);
       await readTelegramBotStatus();
     }
+  }
+
+  async function saveDesktopBotCredential(event) {
+    event.preventDefault();
+    if (!isAdmin || !window.glassOrdersDesktop?.setTelegramBotCredential) return;
+    const token = botCredential.trim();
+    setBotCredential("");
+    try {
+      const result = await window.glassOrdersDesktop.setTelegramBotCredential(token);
+      if (!result?.ok) throw new Error();
+      await readTelegramBotStatus();
+      setMessage("تم حفظ رمز البوت على هذا الجهاز.");
+    } catch { setMessage("تعذر حفظ رمز البوت. تحقق من الرمز، وأوقف البوت قبل تغييره."); }
   }
 
   async function stopTelegramBotFromSettings() {
@@ -14494,10 +14957,31 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
   }[browserServerStatus.state] || "متوقف";
   const browserServerRunning = browserServerStatus.state === "running";
   const browserServerTransitioning = browserServerBusy || ["starting", "stopping"].includes(browserServerStatus.state);
+  const sections = useRecords("settings","default");
+  const [category,setCategory] = useState("");
+  const [search,setSearch] = useState("");
+  const areas = [
+    ["appearance","المظهر والهوية",Palette,"device"],["reports","حفظ التقارير",FolderOpen,"device"],
+    ["users","المستخدمون وكلمات المرور",UsersRound,"account"],["bot","بوت Telegram",Bot,"account"],
+    ["browser","الوصول من المتصفح",Monitor,"device"],["connection","إعدادات الاتصال",Settings,"account"],
+    ...(isAdmin?[["source","مصدر بيانات الطلبات",Layers,"account"]]:[]),["updates","تحديث البرنامج",Download,"device"]
+  ].filter(([,name,,scope])=>(!sections.filter||sections.filter===scope)&&normalizeSearch(name).includes(normalizeSearch(search)));
+  if (sections.sort==="name") areas.sort((a,b)=>a[1].localeCompare(b[1],"ar"));
+  useWindowDetail(areas.find(([id])=>id===category)?.[1],()=>setCategory(""));
 
   return (
-    <div className="settings-stack">
-      <section className="panel update-panel">
+    <div className="settings-stack settings-sections">
+      {category ? <div><button type="button" onClick={()=>setCategory("")}><ChevronRight size={16}/>كل الإعدادات</button></div> :
+        <>
+          <RecordTools label="الإعدادات" controls={sections} sorts={[["default","الافتراضي"],["name","الاسم"]]} filters={[["","كل الإعدادات"],["device","الجهاز"],["account","الحساب والخدمات"]]}>
+            <SearchBox value={search} onChange={setSearch} placeholder="بحث في الإعدادات"/>
+          </RecordTools>
+          <div className="record-grid settings-directory" data-view={sections.view}>
+            {areas.map(([id,label,Icon])=><button type="button" key={id} onClick={()=>setCategory(id)}><Icon size={21}/>{label}<ChevronLeft size={16}/></button>)}
+            {!areas.length && <p className="hint">لا توجد إعدادات مطابقة.</p>}
+          </div>
+        </>}
+      <section className="panel update-panel" hidden={category!=="updates"}>
         <div className="panel-head">
           <div>
             <h2><Download size={18} /> تحديث البرنامج</h2>
@@ -14517,7 +15001,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel" hidden={category!=="reports"}>
         <div className="panel-head">
           <div>
             <h2><FolderOpen size={18} /> حفظ التقارير</h2>
@@ -14546,7 +15030,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel" hidden={category!=="browser"}>
         <div className="panel-head">
           <div>
             <h2><Monitor size={18} /> الوصول من المتصفح</h2>
@@ -14574,7 +15058,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      <section className="panel">
+      <section className="panel" hidden={category!=="appearance"}>
         <div className="panel-head">
           <h2><Palette size={18} /> المظهر والهوية</h2>
           <div className="actions">
@@ -14656,7 +15140,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      {isAdmin && <section className="panel">
+      {isAdmin && <section className="panel" hidden={category!=="source"}>
         <div className="panel-head">
           <div>
             <h2>مصدر بيانات الطلبات</h2>
@@ -14702,7 +15186,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>}
 
-      <section className="panel">
+      <section className="panel" hidden={category!=="bot"}>
         <div className="panel-head">
           <div>
             <h2><Bot size={18} /> بوت Telegram</h2>
@@ -14730,7 +15214,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
                   : !window.glassOrdersDesktop
                     ? "تشغيل البوت متاح من تطبيق Windows."
                     : !botSettings.hasBotToken
-                      ? "إعداد البوت غير مكتمل. راجع مسؤول النظام."
+                      ? "رمز البوت غير مُعيّن على هذا الجهاز."
                       : botStatus?.state === "waiting_for_session"
                         ? "سجل الدخول لتشغيل البوت."
                         : "اضغط تشغيل البوت للبدء."}
@@ -14770,7 +15254,14 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      <section className="panel">
+      {category==="bot" && isAdmin && window.glassOrdersDesktop?.setTelegramBotCredential && <WorkspaceDisclosure title="رمز بوت Telegram" icon={KeyRound}>
+        <form className="actions" onSubmit={saveDesktopBotCredential}>
+          <Field label="رمز البوت"><input required type="password" dir="ltr" autoComplete="off" value={botCredential} onChange={(event) => setBotCredential(event.target.value)} /></Field>
+          <button type="submit" className="primary" disabled={busy || botStatus?.running}><Save size={17} />حفظ على هذا الجهاز</button>
+        </form>
+      </WorkspaceDisclosure>}
+
+      <section className="panel" hidden={category!=="connection"}>
         <div className="panel-head"><h2>إعدادات الاتصال</h2></div>
         <div className="settings-grid">
           <Field label="رابط الاتصال">
@@ -14797,7 +15288,7 @@ function SettingsView({ refreshAll, localStatus, setLocalStatus, setMessage, cur
         </div>
       </section>
 
-      <section className="panel users-panel">
+      <section className="panel users-panel" hidden={category!=="users"}>
         <div className="panel-head">
           <h2><UsersRound size={18} /> المستخدمون</h2>
           <button type="button" onClick={refreshUsers} disabled={busy}><RefreshCw size={18} />تحديث</button>
@@ -16100,6 +16591,17 @@ function waitForFrameLoad(frame) {
 }
 
 async function printBrowserReportPdf(element, fileName) {
+  try {
+    const result = await printBrowserHtml(reportPrintDocumentHtml(element, fileName), fileName);
+    emitSaveResult(result);
+    return result;
+  } catch (error) {
+    emitSaveResult(null, error);
+    throw error;
+  }
+}
+
+async function printBrowserHtml(html, fileName) {
   const frame = document.createElement("iframe");
   frame.title = String(fileName || `${FULL_APP_NAME} PDF`);
   frame.style.position = "fixed";
@@ -16111,7 +16613,7 @@ async function printBrowserReportPdf(element, fileName) {
   document.body.appendChild(frame);
   try {
     const loadPromise = waitForFrameLoad(frame);
-    frame.srcdoc = reportPrintDocumentHtml(element, fileName);
+    frame.srcdoc = html;
     await loadPromise;
     const printWindow = frame.contentWindow;
     const printDocument = frame.contentDocument;
@@ -16122,12 +16624,7 @@ async function printBrowserReportPdf(element, fileName) {
     })));
     printWindow.focus();
     printWindow.print();
-    const result = { ok: true, printDialog: true, filePath: "نافذة طباعة المتصفح" };
-    emitSaveResult(result);
-    return result;
-  } catch (error) {
-    emitSaveResult(null, error);
-    throw error;
+    return { ok: true, printDialog: true, filePath: "نافذة طباعة المتصفح" };
   } finally {
     window.setTimeout(() => frame.remove(), 60000);
   }
@@ -16532,6 +17029,8 @@ function buildAppSupplierStatement({
   supplier,
   orders,
   payments,
+  prelinkedParty,
+  partyKey,
   mode,
   fromDate,
   toDate,
@@ -16542,6 +17041,7 @@ function buildAppSupplierStatement({
       supplier,
       orders,
       payments,
+      prelinkedParty,
       mode,
       fromDate,
       toDate,
@@ -16552,6 +17052,7 @@ function buildAppSupplierStatement({
       isPayable: isOrderPayableForSupplier,
       orderKey: supplierStatementOrderKey
     }),
+    partyKey,
     generatedAt: new Date().toISOString()
   };
 }
@@ -16620,14 +17121,10 @@ function persistReportSaveSettings(settings) {
 function readTicketSettings() {
   const settings = readJsonSetting(TICKET_SETTINGS_KEY, {
     printerName: "",
-    widthMm: 90,
-    heightMm: 55,
     fields: DEFAULT_TICKET_FIELDS
   });
   return {
-    ...settings,
-    widthMm: Math.max(25, numberValue(settings.widthMm, 90)),
-    heightMm: Math.max(12, numberValue(settings.heightMm, 55)),
+    ...normalizeTicketPreferences(settings),
     fields: { ...DEFAULT_TICKET_FIELDS, ...(settings.fields || {}), pieceCode: true, measurements: true }
   };
 }
@@ -16636,29 +17133,13 @@ function persistTicketSettings(settings) {
   return writeJsonSetting(TICKET_SETTINGS_KEY, settings);
 }
 
-function detectedPrinterSizeMm(printer) {
-  const options = printer?.options || {};
-  const candidate = options["media-size"] || options.mediaSize || options.PageSize || printer?.mediaSize;
-  if (!candidate) return null;
-  if (typeof candidate === "object") {
-    const width = numberValue(candidate.width || candidate.Width || candidate.x);
-    const height = numberValue(candidate.height || candidate.Height || candidate.y);
-    if (width && height) return { widthMm: width > 1000 ? width / 1000 : width, heightMm: height > 1000 ? height / 1000 : height };
-  }
-  const text = String(candidate);
-  const match = text.match(/(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)/i);
-  if (match) return { widthMm: numberValue(match[1]), heightMm: numberValue(match[2]) };
-  return null;
-}
-
 function rowPhysicalQuantity(row) {
   if (rowHasPanels(row)) return rowDrawingPanels(row).length;
   return Math.max(0, Math.floor(numberValue(row.quantity, 1)));
 }
 
 function ticketSizeTier(settings = {}) {
-  const widthMm = numberValue(settings.widthMm, 90);
-  const heightMm = numberValue(settings.heightMm, 55);
+  const { widthMm, heightMm } = ticketPaperSize(settings);
   const area = widthMm * heightMm;
   if (widthMm <= 35) return "tiny";
   if (widthMm <= 52 || area <= 1200 || Math.min(widthMm, heightMm) <= 24) return "compact";
@@ -16666,39 +17147,31 @@ function ticketSizeTier(settings = {}) {
   return "full";
 }
 
-function isTinyTicket(settings = {}) {
-  return ticketSizeTier(settings) === "tiny";
-}
-
 function normalizedTicketFields(settings = {}) {
   return { ...DEFAULT_TICKET_FIELDS, ...(settings.fields || {}), pieceCode: true, measurements: true };
 }
 
 function ticketVisibleFields(settings = {}) {
-  const widthMm = numberValue(settings.widthMm, 90);
-  const heightMm = numberValue(settings.heightMm, 55);
+  const { widthMm, heightMm } = ticketPaperSize(settings);
   const tier = ticketSizeTier(settings);
   const fields = normalizedTicketFields(settings);
   const tiny = tier === "tiny";
-  const compact = tier === "compact";
-  const canUseExtraHeight = heightMm > 50;
-  const canUseExtendedWidth = widthMm >= 72;
-  const canUseFullExtras = widthMm >= 90 && canUseExtraHeight;
+  const canUseFullExtras = widthMm >= 58 && heightMm >= 34;
   return {
     tier,
-    qrCode: !!fields.qrCode && !tiny && widthMm > 35,
+    qrCode: !!fields.qrCode && !tiny && widthMm >= 48 && heightMm >= 29,
     pieceCode: true,
     measurements: true,
-    glassDescription: !!fields.glassDescription && widthMm >= 28,
+    glassDescription: !!fields.glassDescription,
     glassManufacturer: !!fields.glassManufacturer && !tiny,
     rowCounter: !!fields.rowCounter && heightMm >= 13,
     orderCounter: !!fields.orderCounter && (!tiny || heightMm >= 18),
-    rowQuantity: !!fields.rowQuantity && !tiny && canUseExtendedWidth,
-    orderNo: !!fields.orderNo && !compact && canUseExtendedWidth,
-    customerName: !!fields.customerName && canUseFullExtras,
+    rowQuantity: !!fields.rowQuantity && canUseFullExtras,
+    orderNo: !!fields.orderNo && !tiny,
+    customerName: !!fields.customerName && !tiny && heightMm >= 30,
     supplierName: !!fields.supplierName && canUseFullExtras,
-    projectName: !!fields.projectName && canUseFullExtras,
-    orderDate: !!fields.orderDate && !compact && canUseExtendedWidth && canUseExtraHeight
+    projectName: !!fields.projectName && !tiny && heightMm >= 30,
+    orderDate: !!fields.orderDate && canUseFullExtras
   };
 }
 
@@ -16745,8 +17218,8 @@ function rowTicketItems(row, rowIndex) {
       rowPieceIndex: panelIndex,
       rowQuantity: rowDrawingPanels(row).length,
       code: panelCode(row, panel, panelIndex),
-      width: Math.round(numberValue(panel.width)),
-      height: Math.round(numberValue(panel.height)),
+      width: ticketDimensionMm(panel.width),
+      height: ticketDimensionMm(panel.height),
       panelLabel: panelDisplayName(panel, panelIndex)
     }));
   }
@@ -16756,8 +17229,8 @@ function rowTicketItems(row, rowIndex) {
     rowPieceIndex,
     rowQuantity: rowPhysicalQuantity(row),
     code: ticketCode(row, rowIndex, rowPieceIndex),
-    width: cmToMm(rowMaxWidthCm(row)),
-    height: cmToMm(rowMaxHeightCm(row)),
+    width: ticketDimensionMm(cmToMm(rowMaxWidthCm(row))),
+    height: ticketDimensionMm(cmToMm(rowMaxHeightCm(row))),
     panelLabel: ""
   }));
 }
@@ -16786,9 +17259,10 @@ function ticketQrPayload(order, row, rowIndex, ticketItem, orderPieceIndex, tota
 
 function buildManufacturingTickets(order) {
   if (!order) return [];
-  const totalPieces = (order.rows || []).reduce((sum, row, rowIndex) => sum + rowTicketItems(row, rowIndex).length, 0);
+  const rows = order.rows || [];
+  const totalPieces = rows.reduce((sum, row) => sum + rowPhysicalQuantity(row), 0);
   const tickets = [];
-  for (const [rowIndex, row] of (order.rows || []).entries()) {
+  for (const [rowIndex, row] of rows.entries()) {
     const items = rowTicketItems(row, rowIndex);
     for (const item of items) {
       const orderPieceIndex = tickets.length;
@@ -16808,22 +17282,22 @@ function buildManufacturingTickets(order) {
         widthMm: payload.width,
         heightMm: payload.height,
         rowQuantity: item.rowQuantity,
-        qrPayload: payload,
-        qrText: ticketReadableQrText(payload)
+        qrPayload: payload
       });
     }
   }
   return tickets;
 }
 
-function ticketReadableQrText(payload) {
+function ticketReadableQrText(payload, unit) {
+  const dimensions = ticketDimensions(payload.width, payload.height, unit);
   return [
     `Order: ${payload.orderNo}`,
     `Panel: ${payload.panel || "-"}`,
     `Panel Code: ${payload.panelCode || payload.pieceCode || "-"}`,
     `Glass: ${payload.glassDescription || "-"}`,
-    `Width: ${Math.round(numberValue(payload.width))} mm`,
-    `Height: ${Math.round(numberValue(payload.height))} mm`,
+    `Width: ${dimensions.width} ${dimensions.latinUnit}`,
+    `Height: ${dimensions.height} ${dimensions.latinUnit}`,
     `Quantity: 1`,
     `Supplier: ${payload.supplier || "-"}`,
     `Customer: ${payload.customer || "-"}`,
@@ -16833,55 +17307,36 @@ function ticketReadableQrText(payload) {
   ].join("\n");
 }
 
-function ticketCompactQrText(ticket) {
-  const payload = ticket.qrPayload || {};
-  return [
-    `اوردر: ${payload.orderNo || "-"}`,
-    `Panel: ${payload.panel || "-"}`,
-    `كود: ${payload.panelCode || payload.pieceCode || ticket.code || "-"}`,
-    `بيان: ${payload.glassDescription || ticket.description || "-"}`,
-    `مقاس: ${dimensionMmText(payload.width || ticket.widthMm, payload.height || ticket.heightMm)}`,
-    `قطعة: ${payload.orderPieceNumber || ticket.orderPieceIndex + 1} من ${payload.totalOrderPieces || ticket.totalPieces}`
-  ].join("\n");
-}
-
-function ticketStandardQrText(ticket) {
-  const payload = ticket.qrPayload || {};
-  return [
-    `رقم الأوردر: ${payload.orderNo || "-"}`,
-    `Panel: ${payload.panel || "-"}`,
-    `كود القطعة: ${payload.panelCode || payload.pieceCode || ticket.code || "-"}`,
-    `البيان: ${payload.glassDescription || ticket.description || "-"}`,
-    `المقاس: ${dimensionMmText(payload.width || ticket.widthMm, payload.height || ticket.heightMm)}`,
-    `داخل البند: ${payload.rowPieceNumber || ticket.rowPieceIndex + 1} من ${payload.rowQuantity || ticket.rowQuantity}`,
-    `داخل الطلب: ${payload.orderPieceNumber || ticket.orderPieceIndex + 1} من ${payload.totalOrderPieces || ticket.totalPieces}`
-  ].join("\n");
-}
-
-function ticketQrTextForSettings(ticket, settings = {}) {
-  const tier = ticketSizeTier(settings);
-  const fields = normalizedTicketFields(settings);
-  if (tier === "tiny" || !fields.qrCode) return "";
-  if (tier === "compact") return ticketCompactQrText(ticket);
-  if (tier === "standard") return ticketStandardQrText(ticket);
-  return ticket.qrText || ticketStandardQrText(ticket);
-}
-
 function ticketPdfFileBase(order) {
   return `تيكتات اوردر رقم ${displayOrderNo(order?.orderNo)} - ${cleanName(order?.customerName) || "بدون عميل"}`;
 }
 
-async function qrDataUrl(text, settings = {}) {
-  if (!text) return "";
-  const QRCode = await loadQrCodeModule();
-  const tier = ticketSizeTier(settings);
+async function buildTicketMedia(tickets, settings, pieceLabels) {
+  if (!tickets.length) return {};
+  const fields = ticketVisibleFields(settings);
+  const [QRCode, barcodeModule,inkLogo] = await Promise.all([
+    fields.qrCode ? loadQrCodeModule() : null,
+    pieceLabels.size ? import("jsbarcode") : null,
+    ticketInkLogo(settings.logoSrc || companyTicketLogo)
+  ]);
+  const barcode = barcodeModule?.default;
+  const barcodeCanvas = barcode ? document.createElement("canvas") : null;
   const metrics = ticketLayoutMetrics(settings);
-  return QRCode.toDataURL(text, {
-    errorCorrectionLevel: tier === "compact" ? "L" : "M",
-    margin: tier === "compact" ? 1 : 2,
-    width: Math.max(180, Math.round(metrics.qrMm * 16)),
-    color: { dark: "#06152b", light: "#ffffff" }
-  });
+  const entries = await Promise.all(tickets.map(async (ticket) => {
+    const scanCode = pieceLabels.get(ticketRegistryKey(ticket));
+    let barcodeSrc;
+    if (scanCode) {
+      barcode(barcodeCanvas, scanCode, { format: "CODE128", displayValue: false, width: 4, height: 96, margin: 0, marginLeft: 40, marginRight: 40 });
+      barcodeSrc = barcodeCanvas.toDataURL("image/png");
+    }
+    const qrSrc = QRCode ? await QRCode.toDataURL(scanCode || ticketReadableQrText(ticket.qrPayload, settings.measurementUnit), {
+      errorCorrectionLevel: scanCode ? "M" : "L", margin: 4,
+      width: Math.max(220, Math.round(metrics.qrMm * 16)),
+      color: { dark: "#000000", light: "#ffffff" }
+    }) : "";
+    return [ticket.id, { qrSrc, barcodeSrc, scanCode,inkLogo }];
+  }));
+  return Object.fromEntries(entries);
 }
 
 function waitForPaint(delay = 0) {
@@ -16964,7 +17419,7 @@ async function browserDownload(fileName, buffer, mimeType) {
 }
 
 function supplierSelectionKey(supplier = {}) {
-  return supplier.id || (supplier.name ? `name:${cleanName(supplier.name).toLocaleLowerCase()}` : "");
+  return supplier.key || supplier.id || (supplier.name ? `name:${cleanName(supplier.name).toLocaleLowerCase()}` : "");
 }
 
 function supplierFolderPayloadForOrder(order = {}) {
@@ -17146,7 +17601,11 @@ function restoreRendererInputFocus(options = {}) {
   const shouldPlaceCaretAtEnd = !!options.caretEnd;
   const immediate = options.immediate === true;
   const suppressAutocomplete = options.suppressAutocomplete !== false;
+  const preserveActiveInput = options.preserveActiveInput === true;
+  const canKeepFocus = () => document.hasFocus() && document.contains(document.activeElement) &&
+    (isEditableDomTarget(document.activeElement) || document.activeElement?.classList?.contains("table-scroll"));
   logFocusDiagnostics("restore-start");
+  if (preserveActiveInput && canKeepFocus()) return;
   cleanupRendererInteractionState();
   if (suppressAutocomplete) window.__glassSuppressAutocompleteUntil = Date.now() + 650;
   if (!preferredElement && !preferredSelector && document.hasFocus() && isEditableDomTarget(document.activeElement)) {
@@ -17172,6 +17631,7 @@ function restoreRendererInputFocus(options = {}) {
       else logFocusDiagnostics("restore-window-inactive");
       return;
     }
+    if (preserveActiveInput && canKeepFocus()) return;
     const preferred = preferredElement && document.contains(preferredElement)
       ? preferredElement
       : preferredSelector
@@ -17248,111 +17708,86 @@ function mmToPt(value) {
   return numberValue(value) * 2.8346456693;
 }
 
-async function exportTicketsPdf(tickets, qrMap, settings, order) {
-  const validation = validateOrderForReport(order);
-  if (!validation.ok) throw new Error(validation.message);
-  const { html2canvas, jsPDF } = await loadPdfExportModules();
-  const fileName = `${ticketPdfFileBase(order)}.pdf`;
-  const browserSaveTarget = await prepareBrowserSaveTarget(fileName, "application/pdf");
-  if (browserSaveTarget?.canceled) return { ok: false, canceled: true };
-  const widthPt = mmToPt(settings.widthMm);
-  const heightPt = mmToPt(settings.heightMm);
-  const pdf = new jsPDF({ orientation: widthPt > heightPt ? "l" : "p", unit: "pt", format: [widthPt, heightPt] });
+function ticketFitMessage(pieceNumber) {
+  return `بيانات القطعة ${pieceNumber} لا تتسع في التذكرة. اختر مقاس تذكرة أكبر أو أزل البيانات الاختيارية.`;
+}
+
+async function visitTicketBatches(tickets, settings, pieceLabels, visit) {
   const host = document.createElement("div");
   host.className = "pdf-host ticket-pdf-host";
   document.body.appendChild(host);
   const root = createRoot(host);
   try {
-    root.render(<TicketSheet tickets={tickets} qrMap={qrMap} settings={settings} />);
-    await waitForPaint(420);
-    const cards = [...host.querySelectorAll(".ticket-card")];
-    for (let index = 0; index < cards.length; index += 1) {
-      const canvas = await html2canvas(cards[index], { scale: 3, backgroundColor: "#ffffff", useCORS: true, logging: false });
-      if (index > 0) pdf.addPage([widthPt, heightPt], widthPt > heightPt ? "l" : "p");
-      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, widthPt, heightPt);
+    for (let offset = 0; offset < tickets.length; offset += TICKET_PREVIEW_BATCH) {
+      const batch = tickets.slice(offset, offset + TICKET_PREVIEW_BATCH);
+      const media = await buildTicketMedia(batch, settings, pieceLabels);
+      flushSync(() => root.render(<TicketSheet tickets={batch} media={media} settings={settings} />));
+      if (!offset) {
+        await document.fonts?.ready;
+        await waitForPaint();
+      }
+      const cards = [...host.querySelectorAll(".ticket-card")];
+      await Promise.all([...host.querySelectorAll("img")].map((image) => image.decode()));
+      for (const [index, card] of cards.entries()) {
+        if (!fitTicketCard(card)) throw new Error(ticketFitMessage(card.dataset.ticketNumber));
+        if (visit) await visit(card, offset + index);
+      }
     }
-    return saveBinaryFile(fileName, pdf.output("arraybuffer"), "application/pdf", {
-      reportType: "tickets",
-      browserSaveTarget,
-      ...supplierFolderPayloadForOrder(order)
-    });
   } finally {
     root.unmount();
     host.remove();
   }
 }
 
-function ticketPrintHtml(tickets, qrMap, settings) {
-  const metrics = ticketLayoutMetrics(settings);
-  const visibleFields = ticketVisibleFields(settings);
-  const css = `
-    @page { size: ${metrics.widthMm}mm ${metrics.heightMm}mm; margin: 0; }
-    body { margin: 0; background: #fff; direction: rtl; font-family: "Segoe UI", Tahoma, Arial, sans-serif; }
-    .ticket-sheet { display: block; }
-    .ticket-card { width: ${metrics.widthMm}mm; height: ${metrics.heightMm}mm; box-sizing: border-box; page-break-after: always; padding: ${metrics.paddingMm}mm; overflow: hidden; color: #06152b; background: #fff; border: 0; display: grid; grid-template-rows: auto minmax(0,1fr) auto; gap: ${metrics.gapMm}mm; direction: rtl; unicode-bidi: isolate; }
-    .ticket-card [lang="en"], .ticket-card [dir="ltr"], .ticket-code, .ticket-date, .ticket-dimensions { direction: ltr; text-align: left; unicode-bidi: isolate; }
-    .ticket-card [lang="ar"], .ticket-card [dir="rtl"] { direction: rtl; text-align: right; unicode-bidi: isolate; }
-    .ticket-card.ticket-tiny { grid-template-rows: auto minmax(0,1fr) auto; }
-    .ticket-top { display: grid; grid-template-columns: ${metrics.qrMm}mm minmax(0, 1fr); direction: ltr; align-items: start; gap: ${metrics.gapMm}mm; min-width: 0; }
-    .ticket-card.no-qr .ticket-top { grid-template-columns: minmax(0, 1fr); }
-    .ticket-card.no-qr .ticket-code-block { justify-items: center; text-align: center; }
-    .ticket-qr { width: ${metrics.qrMm}mm; height: ${metrics.qrMm}mm; display: grid; place-items: center; overflow: hidden; }
-    .ticket-qr img { width: 100%; height: 100%; object-fit: contain; }
-    .ticket-code-block { min-width: 0; display: grid; align-content: center; justify-items: end; }
-    .ticket-code { color: #06152b; font-size: ${metrics.codeMm}mm; line-height: .95; font-weight: 950; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: ltr; text-align: left; unicode-bidi: isolate; }
-    .ticket-body { min-width: 0; display: grid; align-content: center; justify-items: stretch; align-self: stretch; gap: ${Math.max(0.12, metrics.gapMm * 0.65)}mm; }
-    .ticket-description { margin: 0; color: #06152b; font-size: ${metrics.bodyMm}mm; line-height: 1.15; font-weight: 800; overflow: hidden; display: -webkit-box; -webkit-line-clamp: ${metrics.tiny ? 1 : 2}; -webkit-box-orient: vertical; direction: rtl; unicode-bidi: plaintext; text-align: right; }
-    .ticket-measurement { color: #06152b; font-size: ${metrics.measurementMm}mm; line-height: 1.05; font-weight: 1000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; direction: ltr; unicode-bidi: isolate; }
-    .measurement-mm { display: inline-flex; direction: ltr; unicode-bidi: isolate; align-items: baseline; justify-content: center; gap: .55mm; white-space: nowrap; }
-    .thickness-mm { direction: rtl; unicode-bidi: isolate; display: inline-flex; flex-direction: row; align-items: baseline; gap: 0; white-space: nowrap; letter-spacing: 0 !important; word-spacing: 0 !important; font-kerning: normal; text-rendering: optimizeLegibility; }
-    .thickness-number { direction: ltr; unicode-bidi: isolate; }
-    .thickness-unit { direction: rtl; unicode-bidi: isolate; }
-    .measurement-mm bdi { direction: ltr; unicode-bidi: isolate; }
-    .measurement-unit { direction: rtl; unicode-bidi: isolate; white-space: nowrap; letter-spacing: 0 !important; word-spacing: 0 !important; font-kerning: normal; text-rendering: optimizeLegibility; }
-    .ticket-extra { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .4mm ${metrics.gapMm}mm; font-size: ${Math.max(1.05, metrics.labelMm)}mm; line-height: 1.05; }
-    .ticket-extra span { min-width: 0; display: flex; gap: .8mm; justify-content: space-between; overflow: hidden; white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
-    .ticket-extra-label { direction: ltr; text-align: left; unicode-bidi: isolate; }
-    .ticket-extra-value[dir="ltr"] { direction: ltr; text-align: left; unicode-bidi: isolate; }
-    .ticket-extra-value[dir="rtl"] { direction: rtl; text-align: right; unicode-bidi: isolate; }
-    .ticket-extra b, .ticket-extra bdi { overflow: hidden; text-overflow: ellipsis; }
-    .ticket-counters { min-width: 0; display: flex; direction: ltr; justify-content: space-between; align-items: flex-end; align-self: end; gap: ${metrics.gapMm}mm; }
-    .ticket-counter { min-width: 0; display: grid; gap: .2mm; direction: rtl; line-height: 1.05; }
-    .order-counter { justify-items: start; text-align: left; }
-    .row-counter { justify-items: end; text-align: right; }
-    .ticket-counter span { color: #506174; font-size: ${metrics.labelMm}mm; font-weight: 800; }
-    .ticket-counter strong { color: #06152b; font-size: ${Math.max(0.82, metrics.bodyMm * (metrics.tiny ? 0.8 : 0.76))}mm; font-weight: 900; display: inline-flex; align-items: baseline; gap: .55mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ticket-counter strong em { font-style: normal; font-weight: 900; }
-    .ticket-tiny .ticket-counter span { display: none; }
-  `;
-  const rows = tickets.map((ticket) => ticketCardPrintHtml(ticket, visibleFields.qrCode ? qrMap[ticket.id] : "", settings, visibleFields)).join("");
-  return `<!doctype html><html dir="rtl"><head><meta charset="utf-8"><style>${css}</style></head><body><div class="ticket-sheet">${rows}</div></body></html>`;
+async function exportTicketsPdf(tickets, settings, order, pieceLabels, browserSaveTarget) {
+  const validation = validateOrderForReport(order);
+  if (!validation.ok) throw new Error(validation.message);
+  const fileName = `${ticketPdfFileBase(order)}.pdf`;
+  const { html2canvas, jsPDF } = await loadPdfExportModules();
+  const { widthMm, heightMm } = ticketPaperSize(settings);
+  const format = [mmToPt(widthMm), mmToPt(heightMm)];
+  const orientation = widthMm > heightMm ? "l" : "p";
+  const pdf = new jsPDF({ orientation, unit: "pt", format, compress: true });
+  const code128 = pieceLabels.size ? (await import("jsbarcode")).default : null;
+  await visitTicketBatches(tickets, settings, pieceLabels, async (card, index) => {
+    const barcode = card.querySelector(".ticket-barcode img");
+    let symbol;
+    if (code128 && barcode) {
+      const target = {};
+      code128(target, pieceLabels.get(ticketRegistryKey(tickets[index])), {format:"CODE128",displayValue:false});
+      const page = card.getBoundingClientRect();
+      const box = barcode.getBoundingClientRect();
+      symbol = { moduleData:target.encodings.map((encoding) => encoding.data).join(""),
+        x:(box.left-page.left)*format[0]/page.width,y:(box.top-page.top)*format[1]/page.height,
+        w:box.width*format[0]/page.width,h:box.height*format[1]/page.height };
+      barcode.style.visibility = "hidden";
+    }
+    const canvas = await html2canvas(card, { scale: 3, backgroundColor: "#ffffff", useCORS: true, logging: false });
+    if (index > 0) pdf.addPage(format, orientation);
+    pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, ...format);
+    if (symbol) {
+      // Keep module widths exact; a raster resize can create ambiguous bars.
+      const moduleWidth = symbol.w / (symbol.moduleData.length + 20);
+      pdf.setFillColor(0);
+      for (const run of symbol.moduleData.matchAll(/1+/g)) pdf.rect(symbol.x+(run.index+10)*moduleWidth,symbol.y,run[0].length*moduleWidth,symbol.h,"F");
+    }
+  });
+  return saveBinaryFile(fileName, pdf.output("arraybuffer"), "application/pdf", {
+    reportType: "tickets", browserSaveTarget, ...supplierFolderPayloadForOrder(order)
+  });
 }
 
-function ticketCardPrintHtml(ticket, qrSrc, settings, visibleFields = ticketVisibleFields(settings)) {
-  const tier = visibleFields.tier || ticketSizeTier(settings);
-  const description = ticketDescriptionForSettings(ticket, visibleFields);
-  const extras = ticketExtraItems(ticket, visibleFields);
-  const hasCounters = visibleFields.orderCounter || visibleFields.rowCounter;
-  return `
-    <article class="ticket-card ticket-${tier}${qrSrc ? "" : " no-qr"}" lang="ar" dir="rtl">
-      <div class="ticket-top">
-        ${qrSrc ? `<div class="ticket-qr"><img src="${qrSrc}" /></div>` : ""}
-        <div class="ticket-code-block"><strong class="ticket-code" lang="en" dir="ltr">${visibleFields.pieceCode ? escapeHtml(ticket.code) : ""}</strong></div>
-      </div>
-      <div class="ticket-body">
-        ${description ? `<p class="ticket-description" dir="rtl"><bdi>${arabicMixedHtml(description)}</bdi></p>` : ""}
-        ${visibleFields.measurements ? `<strong class="ticket-measurement">${measurementMmHtml(ticket.widthMm, ticket.heightMm)}</strong>` : ""}
-        ${extras.length ? `<div class="ticket-extra">${extras.map(([label, value]) => {
-          const valueDir = ticketExtraValueDir(label, value);
-          return `<span class="ticket-extra-item"><b class="ticket-extra-label" lang="ar" dir="rtl">${escapeHtml(label)}</b><bdi class="ticket-extra-value" dir="${valueDir}" lang="${valueDir === "ltr" ? "en" : "ar"}">${escapeHtml(value)}</bdi></span>`;
-        }).join("")}</div>` : ""}
-      </div>
-      ${hasCounters ? `<div class="ticket-counters">
-        ${visibleFields.orderCounter ? `<div class="ticket-counter order-counter"><span>إجمالي الطلب</span><strong dir="rtl"><bdi dir="ltr">${ticket.orderPieceIndex + 1}</bdi><em>من</em><bdi dir="ltr">${ticket.totalPieces}</bdi></strong></div>` : "<span></span>"}
-        ${visibleFields.rowCounter ? `<div class="ticket-counter row-counter"><span>إجمالي البند</span><strong dir="rtl"><bdi dir="ltr">${ticket.rowPieceIndex + 1}</bdi><em>من</em><bdi dir="ltr">${ticket.rowQuantity}</bdi></strong></div>` : "<span></span>"}
-      </div>` : ""}
-    </article>
-  `;
+async function ticketPrintHtml(tickets, settings, pieceLabels) {
+  const { default: ticketPrintStyles } = await import("./styles/tickets.css?inline");
+  const { widthMm, heightMm } = ticketPaperSize(settings);
+  let markup = "";
+  await visitTicketBatches(tickets, settings, pieceLabels, (card) => { markup += card.outerHTML; });
+  const customProperties = Object.entries(ticketLayoutStyle(settings)).map(([name, value]) => `${name}:${value}`).join(";");
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+    @page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
+    body { margin: 0; background: #fff; }
+    ${ticketPrintStyles}
+  </style></head><body class="ticket-print"><main class="ticket-sheet" style="${customProperties}">${markup}</main></body></html>`;
 }
 
 function escapeHtml(value = "") {
@@ -17739,6 +18174,7 @@ function statusVariantOrderKey(order = {}) {
 }
 
 function StatusVariantApp() {
+  const records = useRecords("phone-status");
   const runtimeVersion = useRuntimeAppVersion();
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
@@ -17766,10 +18202,16 @@ function StatusVariantApp() {
     onSessionRefresh: () => setSessionRefreshEpoch((value) => value + 1)
   });
   const pdfJobRef = useRef(null);
+  const statusDataRef = useRef(data);
+  statusDataRef.current = data;
   const reportLogoSrc = appearance.reportLogoDataUrl || loadingLogo;
 
   useSupabaseDataSync(currentUser, async () => {
-    const next = await loadData();
+    const current = statusDataRef.current;
+    if (current.source !== "supabase") return false;
+    const next = await loadCloudChanges(current);
+    if (current !== statusDataRef.current) return false;
+    if (next === current) return;
     setData(next);
     setSelectedOrderKey((current) => next.orders?.some((order) => statusVariantOrderKey(order) === current) ? current : "");
     setPreviewStatusReport(null);
@@ -17859,14 +18301,16 @@ function StatusVariantApp() {
   const selectedStatusSet = useMemo(() => new Set(selectedStatuses), [selectedStatuses]);
   const canViewCosts = canCurrentUserViewCosts(currentUser);
   const costsVisible = canViewCosts && showCosts;
-  const visibleOrders = useMemo(() => (data.orders || []).filter((order) => {
+  const visibleOrders = useMemo(() => sortedOrders((data.orders || []).filter((order) => {
     const status = normalizeOrderStatus(order.status);
     const supplierAllowed = !selectedSupplier || (order.supplierName || "بدون مورد") === selectedSupplier;
     const statusAllowed = selectedStatusSet.size === 0 || selectedStatusSet.has(status);
     const dateAllowed = (!dateFrom || String(order.date || "") >= dateFrom) && (!dateTo || String(order.date || "") <= dateTo);
-    const searchAllowed = matchesQuery(query, order.orderNo, order.documentId, order.supplierName, order.customerName, order.project, order.date, statusLabel(status), ...(order.rows || []).map((row) => row.code), ...(order.rows || []).map(rowDescription));
-    return supplierAllowed && statusAllowed && dateAllowed && searchAllowed;
-  }), [data.orders, query, selectedSupplier, selectedStatusSet, dateFrom, dateTo]);
+    if (!supplierAllowed || !statusAllowed || !dateAllowed) return false;
+    if (!query.trim()) return true;
+    const terms = normalizeSearch([order.orderNo, order.documentId, order.supplierName, order.customerName, order.project, order.date, statusLabel(status), ...(order.rows || []).map((row) => row.code), ...(order.rows || []).map(rowDescription)].join(" "));
+    return normalizeSearch(query).split(" ").every(term=>terms.includes(term));
+  }),records.sort), [data.orders,query,selectedSupplier,selectedStatusSet,dateFrom,dateTo,records.sort]);
   const selectedOrder = useMemo(() => visibleOrders.find((order) => statusVariantOrderKey(order) === selectedOrderKey) || null, [visibleOrders, selectedOrderKey]);
   const statusReportOrders = useMemo(() => selectedOrder ? [selectedOrder] : visibleOrders, [selectedOrder, visibleOrders]);
   const statusReport = useMemo(() => buildOrderStatusReport(statusReportOrders, selectedSupplier ? [selectedSupplier] : [], { showCosts: costsVisible }), [statusReportOrders, selectedSupplier, costsVisible]);
@@ -18065,6 +18509,7 @@ function StatusVariantApp() {
             </div>
           </div>
           <WorkspaceDisclosure title="تصفية الطلبات" icon={SlidersHorizontal} className="status-workspace-filters" aside={<bdi>{visibleOrders.length} طلب</bdi>}>
+            <RecordTools controls={records} label="حالة الطلبات" />
             <div className="status-filter-row">
               <button type="button" onClick={() => setSupplierPopupOpen(true)}>المورد <span>{selectedSupplier || "كل الموردين"}</span></button>
               <button type="button" onClick={() => setStatusPopupOpen(true)}>الحالات <span>{selectedStatuses.length ? `${selectedStatuses.length} محدد` : "كل الحالات"}</span></button>
@@ -18081,7 +18526,7 @@ function StatusVariantApp() {
             </div>
           )}
         </section>
-        <StatusOrderList orders={visibleOrders} selectedOrderKey={selectedOrderKey} onSelect={selectOrder} showCosts={costsVisible} />
+        <StatusOrderList view={records.view} orders={visibleOrders} logistics={data.logistics} selectedOrderKey={selectedOrderKey} onSelect={selectOrder} showCosts={costsVisible} />
         {costsVisible && statusCostSummary && (
           <div className="status-cost-summary status-only-cost-summary">
             {statusCostSummary.suppliers.map((supplier) => <div key={supplier.supplier}><span>{supplier.supplier}</span><strong>{money(supplier.subtotal)}</strong></div>)}
@@ -18150,24 +18595,27 @@ function StatusFilterPopup({ selectedStatuses, onChange, onClose }) {
   );
 }
 
-function StatusOrderList({ orders, selectedOrderKey, onSelect, showCosts = false }) {
+function StatusOrderList({ orders, logistics, selectedOrderKey, onSelect, showCosts = false,view }) {
+  const [limit,setLimit]=useState(40);
   return (
-    <div className="status-order-list">
+    <div className="status-order-list" data-view={view}>
       {orders.length === 0 && <p className="hint padded">لا توجد طلبات مطابقة للفلاتر.</p>}
-      {orders.map((order) => (
+      {orders.slice(0,limit).map((order) => (
         <StatusOrderCard
           key={statusVariantOrderKey(order)}
           order={order}
+          shipment={logistics?.[order.id]}
           selected={selectedOrderKey === statusVariantOrderKey(order)}
           onSelect={() => onSelect(order)}
           showCosts={showCosts}
         />
       ))}
+      {orders.length>limit && <button type="button" onClick={()=>setLimit(limit+40)}>عرض المزيد ({orders.length-limit})</button>}
     </div>
   );
 }
 
-function StatusOrderCard({ order, selected, onSelect, showCosts = false }) {
+function StatusOrderCard({ order, shipment, selected, onSelect, showCosts = false }) {
   const totals = orderTotals(order);
   const status = normalizeOrderStatus(order.status);
   return (
@@ -18176,6 +18624,7 @@ function StatusOrderCard({ order, selected, onSelect, showCosts = false }) {
         <strong dir="ltr">{displayOrderNo(order.orderNo)}</strong>
         <span className={statusClassName(status)}>{statusLabel(status)}</span>
       </div>
+      <ShipmentProgress shipment={shipment} />
       <dl className="status-readonly-grid">
         <div><dt>المورد</dt><dd>{order.supplierName || "بدون مورد"}</dd></div>
         <div><dt>العميل / المشروع</dt><dd>{[order.customerName, order.project].filter(Boolean).join(" / ") || "بدون بيانات"}</dd></div>

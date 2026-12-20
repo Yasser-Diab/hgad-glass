@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld("glassOrdersDesktop", {
   syncTelegramBotSession: (session) => ipcRenderer.invoke("glass-orders:sync-telegram-session", session),
   telegramBotStatus: () => ipcRenderer.invoke("glass-orders:telegram-bot-status"),
   telegramBotSettings: () => ipcRenderer.invoke("glass-orders:telegram-bot-settings"),
+  setTelegramBotCredential: (value) => ipcRenderer.invoke("glass-orders:telegram-bot-credential",value),
   updateTelegramBotSettings: (patch) => ipcRenderer.invoke("glass-orders:update-telegram-bot-settings", patch),
   writeOfflineQueue: (payload) => ipcRenderer.invoke("glass-orders:write-offline-queue", payload),
   writeOfflineSnapshot: (payload) => ipcRenderer.invoke("glass-orders:write-offline-snapshot", payload),

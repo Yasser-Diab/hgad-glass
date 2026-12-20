@@ -9,7 +9,10 @@ $releaseRootDeliverableNames = @(
   "YDGlassManager-Full-$version.apk",
   "YDGlassManager-Full-Android-debug-v$version.apk",
   "YDGlassManager-OrderStatus-$version.apk",
-  "YDGlassManager-OrderStatus-Android-debug-v$version.apk"
+  "YDGlassManager-OrderStatus-Android-debug-v$version.apk",
+  "YD-Glass-Supply-Setup-$version.exe",
+  "YDGlassSupply-$version.apk",
+  "YDGlassSupply-Android-debug-v$version.apk"
 )
 $releaseDeliverables = @()
 
@@ -34,7 +37,10 @@ if (Test-Path $repoDir) {
   Write-Host "Repo web assets updated: $repoDist"
 }
 
-Copy-Item -LiteralPath (Join-Path $root "supabase") -Destination $releaseDir -Recurse -Force
+$releaseSql = Join-Path $releaseDir 'supabase'
+New-Item -ItemType Directory -Path $releaseSql -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'supabase\migrations') -Destination $releaseSql -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $root 'supabase\schema.sql') -Destination $releaseSql -Force
 Copy-Item -LiteralPath (Join-Path $root "icons") -Destination $releaseDir -Recurse -Force
 
 $installer = Get-ChildItem -Path (Join-Path $root "dist-installer") -Filter "YD-Glass-Manager-Setup-$version.exe" -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -45,6 +51,12 @@ if ($installer) {
 } else {
   Write-Host "No Windows installer found yet. Run npm run dist:win first to include it."
 }
+
+$supplyInstaller = Get-Item -LiteralPath (Join-Path $root "dist-installer-factory\YD-Glass-Supply-Setup-$version.exe") -ErrorAction SilentlyContinue
+if (!$supplyInstaller) { throw "Expected Supply installer is missing. Run npm run dist:factory first." }
+$supplyDestination = Join-Path $releaseDir $supplyInstaller.Name
+Copy-Item -LiteralPath $supplyInstaller.FullName -Destination $supplyDestination -Force
+$releaseDeliverables += Get-Item -LiteralPath $supplyDestination
 
 $apkGroups = @(
   @{
@@ -60,6 +72,10 @@ $apkGroups = @(
       "YDGlassManager-OrderStatus-$version.apk",
       "YDGlassManager-OrderStatus-Android-debug-v$version.apk"
     )
+  },
+  @{
+    Label = "supply"
+    Names = @("YDGlassSupply-$version.apk", "YDGlassSupply-Android-debug-v$version.apk")
   }
 )
 $apks = @()

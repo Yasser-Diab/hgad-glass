@@ -38,7 +38,7 @@ test("Telegram settings persist startup preferences only", () => {
 
   assert.match(saver, /writeJsonFile\(botSettingsPath,\s*next\)/);
   assert.doesNotMatch(saver, /token|password|email|accessToken|refreshToken|cipher/i);
-  assert.doesNotMatch(mainSource, /safeStorage|botTokenCipher|supabasePasswordCipher/);
+  assert.doesNotMatch(mainSource, /supabasePasswordCipher/);
 });
 
 test("Telegram uses the active app session and has no dedicated login form", () => {
@@ -79,7 +79,7 @@ test("Telegram refreshes its helper only when the signed-in session changes", ()
 });
 
 test("packaged bot reads its token from telegram_excel_bot and stops retrying configuration failures", () => {
-  assert.match(mainSource, /fs\.readFileSync\(path\.join\(botAssetsDir\(\),\s*"\.env"\)/);
+  assert.match(mainSource, /readBotFolderEnv\(filePath = path\.join\(botAssetsDir\(\),\s*"\.env"\)\)/);
   assert.match(mainSource, /folderEnv\.BOT_TOKEN/);
   assert.doesNotMatch(mainSource, /TELEGRAM_BOT_TOKEN:\s*runSession|TELEGRAM_BOT_TOKEN:\s*options/);
   assert.match(mainSource, /startupFailed = telegramRestartBlocked \|\| telegramBotState === "failed" \|\| code === 2/);
@@ -89,10 +89,10 @@ test("packaged bot reads its token from telegram_excel_bot and stops retrying co
   assert.match(botSource, /env\.BOT_TOKEN/);
 
   const packagedBotEnvResource = packageJson.build.extraResources.find((entry) => entry.from === "telegram_excel_bot/.env");
-  assert.deepEqual(packagedBotEnvResource, {
-    from: "telegram_excel_bot/.env",
-    to: "telegram_excel_bot/.env"
-  });
+  assert.equal(packagedBotEnvResource, undefined);
+  assert.ok(!packageJson.build.extraResources.some((entry) => /\.xlsm$/i.test(entry.from) || entry.filter?.some((item) => /\.xlsm$/i.test(item))));
+  assert.match(mainSource,/safeStorage\.encryptString\(token\)/);
+  assert.match(mainSource,/BOT_TOKEN: configuredBotToken\(\)/);
 });
 
 test("Telegram resolves relative workbook settings beside its bot assets", () => {

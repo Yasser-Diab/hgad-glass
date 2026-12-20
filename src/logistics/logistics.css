@@ -1,0 +1,53 @@
+.scan-desk { display: grid; align-content: start; gap: 14px; }
+.scan-heading, .scan-options header, .scan-group header, .delivery-note > header {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px;
+}
+.scan-heading > div { display: grid; gap: 4px; }
+.scan-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.scan-heading span, .scan-group header span { color: var(--muted); font-size: 13px; }
+.scan-command { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.scan-command label { display: grid; gap: 5px; min-inline-size: 0; flex: 1 1 235px; font-size: 13px; }
+.scan-command input { inline-size: 100%; }
+.scan-camera-button { inline-size: 42px; padding-inline: 0; }
+.scan-camera { position: relative; max-inline-size: min(100%,440px); }
+.scan-camera video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #101417; border-radius: 6px; }
+.scan-camera button { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; }
+.scan-message { border-inline-start: 3px solid var(--gold); padding: 7px 10px; background: var(--surface-2); color: var(--body-font-color); font-size: 13px; }
+.scan-options, .delivery-note { padding-block: 12px; border-block: 1px solid var(--line); display: grid; gap: 10px; }
+.scan-options-list { max-height: 260px; overflow: auto; overscroll-behavior: contain; }
+.scan-options-list > div { display: grid; grid-template-columns: minmax(80px,1fr) minmax(80px,1fr) minmax(65px,1fr) 32px; align-items: center; gap: 6px; padding-block: 5px; font-size: 13px; }
+.scan-groups { display: grid; gap: 10px; }
+.scan-empty { min-block-size: 120px; display: flex; align-items: center; justify-content: center; gap: 10px; border-block: 1px dashed var(--line); color: var(--muted); }
+.scan-group { min-width: 0; border-block: 1px solid var(--line); }
+.scan-group header { background: var(--surface-2); padding: 8px; }
+.scan-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 8px; border-block-end: 1px solid var(--line); font-size: 13px; }
+.scan-row:last-child { border-block-end: 0; }
+.scan-row bdi { font-variant-numeric: tabular-nums; }
+.scan-row > :is(input,select) { inline-size: auto; min-inline-size: 104px; max-inline-size: 100%; min-block-size: 32px; }
+.scan-row > .icon-button { margin-inline-start: auto; }
+.scan-footer { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.scan-note-lookup { border-block-start: 1px solid var(--line); padding-block-start: 8px; }
+.scan-note-lookup summary { cursor: pointer; }
+.scan-note-lookup form { margin-block-start: 8px; }
+.delivery-note h3 { margin: 0; }
+.delivery-paper { background: #fff; color: #111; padding: 14px; overflow: auto; }
+.delivery-paper h2 { color: #111; }
+.delivery-paper table { width: 100%; border-collapse: collapse; margin-block: 10px; }
+.delivery-paper :is(td,th) { border: 1px solid #a8a8a8; padding: 6px; text-align: start; }
+.glass-scan-code { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; inline-size: fit-content; max-inline-size: 100%; padding: 4px; background: #fff; color: #111; }
+.glass-scan-code img:first-child { inline-size: 58px; }
+.glass-scan-code img:nth-child(2) { inline-size: 170px; max-inline-size: 66%; max-block-size: 34px; }
+.glass-scan-code bdi { font-size: 12px; font-weight: 750; }
+.ticket-order-code { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.ticket-order-code h3 { font-size: 14px; margin: 0 0 5px; }
+.shipment-progress { display: flex; flex-wrap: wrap; gap: 5px; margin-block-start: 4px; }
+.shipment-progress > span { display: inline-flex; align-items: center; gap: 4px; border-radius: 4px; padding: 2px 5px; background: color-mix(in srgb,var(--blue) 16%,var(--surface)); color: var(--body-font-color); font-size: 12px; }
+
+@media (max-width: 520px) {
+  .scan-command label { flex-basis: calc(100% - 90px); }
+  .scan-command label:first-child:not(:only-of-type) { flex-basis: 100%; }
+  .scan-command .scan-camera-button { inline-size: 38px; }
+  .scan-options-list > div { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 62px 32px; font-size: 12px; }
+  .scan-row { gap: 6px 9px; }
+  .delivery-paper { padding: 8px; }
+}

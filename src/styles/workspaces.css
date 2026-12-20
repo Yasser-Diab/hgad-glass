@@ -211,23 +211,34 @@
 }
 .entry-worksheet .smart-table { min-inline-size: max-content; }
 .entry-worksheet .table-scroll { font-variant-numeric: tabular-nums; }
-.entry-worksheet .combo-cell { gap: 2px; }
+.entry-worksheet .fillable-cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--entry-fill-size, 22px);
+  gap: 2px;
+  align-items: center;
+  padding: 0 2px;
+}
+.entry-worksheet .fillable-cell > :is(input, select, label),
+.entry-worksheet .fillable-cell > .combo-cell > input { padding-inline: 3px !important; }
+.entry-worksheet .combo-cell { gap: 2px; align-items: center; }
 .entry-worksheet .combo-cell .combo-toggle {
-  flex-basis: 23px;
-  align-self: flex-start;
-  inline-size: 23px;
-  min-block-size: 26px;
-  block-size: 26px;
+  flex-basis: 22px;
+  align-self: center;
+  inline-size: 22px;
+  min-block-size: var(--entry-tool-height, 26px);
+  block-size: var(--entry-tool-height, 26px);
   padding: 0;
   border-radius: 4px;
 }
-.entry-worksheet .fillable-cell:has(> .combo-cell) > .cell-fill-down {
-  inset-inline: auto 3px;
-  inset-block: auto 3px;
+.entry-worksheet .fillable-cell > .cell-fill-down {
+  position: static;
   transform: none;
+  inline-size: var(--entry-fill-size, 22px);
+  min-inline-size: 0;
+  block-size: var(--entry-tool-height, 26px);
+  min-block-size: 0;
 }
-.entry-worksheet .fillable-cell > .combo-cell > input { padding: 3px !important; }
-.entry-worksheet .combo-menu { overscroll-behavior: contain; touch-action: pan-y; }
+.entry-worksheet .combo-menu { min-inline-size: 105px; overscroll-behavior: contain; touch-action: pan-y; }
 .entry-worksheet.fullscreen-table {
   display: flex;
   align-content: normal;
@@ -287,11 +298,13 @@
 }
 
 @media (max-width: 700px) {
+  .app-shell[data-active-tab="manufacturing"] .top-actions .user-chip { display: none; }
+  .app-shell[data-active-tab="manufacturing"] .topbar h1 { font-size: 19px; }
   .app-shell[data-active-tab="entry"] .workspace { padding: 7px; }
   .app-shell[data-active-tab="entry"] .workspace > .topbar { padding-block: 0 7px; }
   .app-shell[data-active-tab="entry"] .topbar h1 { font-size: 17px; }
   .app-shell[data-active-tab="entry"] .topbar p,
-  .app-shell[data-active-tab="entry"] .top-actions > :not(.top-new-order):not([title="تحديث"]) { display: none; }
+  .app-shell[data-active-tab="entry"] .top-actions > :not(.top-new-order):not([title="تحديث"]):not(.window-buttons) { display: none; }
   .app-shell[data-active-tab="entry"] .top-actions .top-new-order { display: inline-flex; }
   .app-shell[data-active-tab="entry"] .top-new-order span { display: none; }
   .app-shell[data-active-tab="entry"] .topbar .icon-button,
@@ -320,7 +333,7 @@
   .entry-table-options .field > select { min-block-size: 44px; }
   .entry-worksheet .smart-table {
     --entry-description-limit: 76px;
-    --entry-mode-limit: 72px;
+    --entry-mode-limit: 86px;
   }
   .entry-worksheet .description { padding-inline: 5px; font-size: .78rem; overflow-wrap: anywhere; }
   .entry-worksheet .description > span {
@@ -329,13 +342,7 @@
     -webkit-line-clamp: 3;
     overflow: hidden;
   }
-  .entry-worksheet .entry-mode-cell > select { padding-right: 3px !important; padding-left: 3px; font-size: 12px; }
-  .entry-worksheet .entry-mode-cell .cell-fill-down { top: auto; bottom: 2px; transform: none; }
-  .entry-worksheet .layer-line .fillable-cell:has(> input[inputmode="decimal"]) > input { padding: 3px !important; }
-  .entry-worksheet .layer-line .fillable-cell:has(> input[inputmode="decimal"]) > .cell-fill-down {
-    inset-block: auto 3px;
-    transform: none;
-  }
+  .entry-worksheet .entry-mode-cell > select { font-size: 12px; }
   .status-workspace-actions button { min-inline-size: 40px; }
   .status-workspace-commandbar .status-workspace-actions button:not(.icon-button) span { display: none; }
 }
@@ -346,9 +353,19 @@
 
 @media (max-width: 700px) and (pointer: coarse) {
   .entry-worksheet :is(.column-resize-handle, .row-resize-handle) { touch-action: none; }
+  .entry-worksheet .fillable-cell { --entry-tool-height: 30px; }
 }
 
 @media (max-width: 430px) {
+  :root[data-theme] .entry-worksheet:not(.fullscreen-table) {padding:5px;}
+  :root[data-theme] .entry-worksheet .entry-primary-actions {display:flex;flex-wrap:nowrap;gap:4px;}
+  :root[data-theme] .entry-worksheet .entry-primary-actions button {padding-inline:6px;min-width:0;gap:4px;font-size:13px;}
+  :root[data-theme] .entry-primary-actions .icon-button {inline-size:40px;flex:none;}
+  :root[data-theme] .entry-disclosures .workspace-disclosure > summary {padding-inline:8px;font-size:13px;gap:5px;}
+  :root[data-theme] .entry-disclosures .entry-order-number {max-width:77px;}
+  :root[data-theme] .app-shell[data-active-tab="entry"] .workspace .topbar .top-actions>button {display:none;}
+  :root[data-theme] .app-shell[data-active-tab="entry"] .workspace .topbar .top-actions>.window-buttons {display:flex;}
+  :root[data-theme] .app-shell[data-active-tab="entry"] .workspace .topbar .glass-top-identity {width:auto;}
   .status-workspace-filters .status-filters,
   .status-workspace-filters .status-filter-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));

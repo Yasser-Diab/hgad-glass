@@ -5,3 +5,6 @@ project_id = "ekzlongtkegscqxsevjl"
 # callers unless their bearer token belongs to an active public.users admin.
 [functions.glass-auth]
 verify_jwt = false
+
+[functions.glass-factory-admin]
+verify_jwt = false

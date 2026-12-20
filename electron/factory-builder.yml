@@ -1,0 +1,28 @@
+appId: com.hgad.glasssupply
+productName: Y.D Glass Supply
+artifactName: YD-Glass-Supply-Setup-${version}.${ext}
+electronDist: node_modules/electron/dist
+extraMetadata:
+  main: electron/factory.cjs
+directories:
+  output: ${env.YD_SUPPLY_PACKAGE_DIR}
+files:
+  - dist-factory/**/*
+  - electron/factory.cjs
+  - electron/factory-preload.cjs
+  - electron/label-output.cjs
+  - icons/app-icon.ico
+  - package.json
+win:
+  executableName: YDGlassSupply
+  icon: icons/app-icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  deleteAppDataOnUninstall: false

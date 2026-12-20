@@ -1,0 +1,83 @@
+.factory-shell { width: min(100%,1440px); min-height: 100dvh; margin-inline: auto; padding: 16px; display: grid; align-content: start; gap: 12px; }
+.factory-header { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.factory-header > img { inline-size: 45px; block-size: 45px; object-fit: contain; }
+.factory-header h1 { margin: 0; font-size: 22px; }
+.factory-header small { color: var(--muted); }
+.factory-header > .actions { margin-inline-start: auto; }
+.factory-header select { min-inline-size: 0; inline-size: auto; }
+.factory-nav { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 7px; border-block: 1px solid var(--line); }
+.factory-nav button bdi { padding-inline: 6px; border-radius: 4px; background: var(--surface-2); }
+.factory-sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 16px; }
+.factory-sign-in .panel { width: min(100%,380px); display: grid; gap: 12px; }
+.factory-sign-in img { width: 64px; }
+.factory-sign-in h1 { font-size: 22px; margin: 0; text-align: start; }
+.factory-sign-in label, .factory-form label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
+.factory-filters { display: flex; gap: 8px; margin-block-end: 9px; flex-wrap: wrap; }
+.factory-filters label { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 230px; }
+.factory-filters input { min-width: 0; }
+.factory-filters select { width: auto; }
+.factory-job-layout { display: grid; grid-template-columns: minmax(205px,.85fr) minmax(0,2fr); gap: 12px; }
+.factory-job-list { display: grid; align-content: start; gap: 6px; max-height: max(330px,68dvh); overflow: auto; }
+.factory-job-list button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px; text-align: start; padding: 8px; white-space: normal; }
+.factory-job-list button > span { grid-column: 1 / -1; color: var(--muted); overflow-wrap: anywhere; }
+.factory-job-list button > small { grid-row: 1; grid-column: 2; }
+.factory-state { width: fit-content; display: inline-flex; align-items: center; border-radius: 4px; border: 1px solid var(--line); padding: 2px 6px; font-size: 12px; }
+.factory-state.state-new, .factory-state.state-production { background: color-mix(in srgb,#b77918 19%,var(--surface)); }
+.factory-state.state-ready, .factory-state.state-dispatched { background: color-mix(in srgb,#2c8b65 20%,var(--surface)); }
+.factory-state.state-withdrawn { background: color-mix(in srgb,#b74647 18%,var(--surface)); }
+.factory-job-detail { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; display: grid; align-content: start; gap: 10px; min-width: 0; }
+.factory-job-detail > header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.factory-job-detail > header .factory-state { align-self: start; }
+.factory-job-detail > .actions select { inline-size: auto; min-inline-size: 64px; }
+.factory-job-detail h2, .factory-inbox h2, .factory-shipments h2, .factory-own h2 { margin: 0; font-size: 18px; }
+.factory-counts, .factory-line { display: flex; flex-wrap: wrap; gap: 7px 14px; padding: 8px 0; border-block-end: 1px solid var(--line); }
+.factory-counts span { display: inline-flex; gap: 6px; align-items: center; }
+.factory-line { align-items: start; font-size: 13px; overflow-wrap: anywhere; }
+.factory-line strong { flex: 1 1 130px; }
+.factory-line small { flex: 1 1 100%; color: var(--muted); }
+.factory-placeholder { display: flex; align-items: center; justify-content: center; min-height: 160px; gap: 10px; color: var(--muted); }
+.factory-inbox, .factory-shipments, .factory-own, .factory-admin { display: grid; gap: 10px; }
+.factory-inbox > button, .factory-shipments > button { justify-content: start; gap: 10px; flex-wrap: wrap; }
+.factory-inbox > button time { margin-inline-start: auto; font-size: 12px; color: var(--muted); }
+.factory-inbox .unread { border-inline-start: 3px solid var(--gold); }
+.factory-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; padding-block-end: 7px; }
+.factory-form label { flex: 1 1 150px; }
+.factory-form :is(input,select) { width: 100%; }
+.factory-own-line, .factory-staff-row { border-block-start: 1px solid var(--line); padding-block: 7px; }
+.factory-staff-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.factory-staff-row select { width: auto; margin-inline-start: auto; }
+:root body main.factory-shell[data-frame] {overflow:auto;grid-template-columns:minmax(0,1fr);align-content:start;align-items:start;grid-auto-rows:max-content;}
+main.factory-shell[data-frame=full] {width:100%;height:100dvh;}
+.factory-header .actions { display:flex; flex-wrap:wrap; align-items:center; }
+.factory-shell .window-path h1 {font-size:18px;}
+.factory-shell .record-tools {margin-block:10px;}
+.factory-shell .factory-member-create {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px; border-block:1px solid var(--line); padding-block:18px; margin-block:10px;}
+.factory-staff-row div {display:grid; gap:4px;}
+.factory-staff-row small {color:var(--muted);}
+.factory-staff-row bdi,.factory-shell .scan-message {overflow-wrap:anywhere;min-width:0;}
+.factory-staff[data-view=cards] .factory-staff-row bdi {flex-basis:100%;order:3;}
+.factory-shell .scan-message button {margin:8px;max-width:100%;white-space:normal;overflow-wrap:anywhere;}
+.factory-job-list[data-view=list] button { padding-block:5px; font-size:13px; }
+.factory-job-list[data-view=cards] button {padding:14px; border-radius:8px;}
+.factory-shell .record-grid>button { min-height:54px; display:flex; flex-wrap:wrap; gap:10px; padding:12px; white-space:normal; overflow-wrap:anywhere; }
+.factory-shell .record-grid[data-view=cards]>button { display:grid; justify-items:start; text-align:start; }
+.factory-shell .supply-launcher button { justify-content:start; min-height:85px; }
+.factory-shell .factory-header { flex-wrap:wrap; }
+@media(max-width:560px) {
+  .factory-header .actions { margin:0; width:100%; gap:4px; }
+  .factory-header .actions>select {flex:1;min-width:70px;}
+  .factory-header .actions>button {padding-inline:7px;}
+  :root[data-theme] .factory-shell .factory-header .actions {gap:4px;flex-wrap:nowrap;}
+  :root .factory-header .actions>button,:root .factory-admin .panel-head button {flex:none; min-width:34px; width:34px; min-height:34px; height:34px; padding:0;}
+  :root .factory-admin .panel-head {display:flex; flex-direction:row;align-items:center;justify-content:space-between;}
+  :root .factory-admin .panel-head h2 {font-size:17px;}
+}
+@media (max-width: 680px) {
+  .factory-shell { padding: 8px; }
+  .factory-header { flex-wrap: wrap; }
+  .factory-header h1 { font-size: 18px; }
+  .factory-job-layout { grid-template-columns: minmax(0,1fr); }
+  .factory-job-list { max-height: 33dvh; }
+  .factory-job-detail { border-inline-start: 0; padding-inline-start: 0; }
+  .factory-nav button { min-height: 38px; font-size: 13px; }
+}

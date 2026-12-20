@@ -1,12 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const packageMetadata = JSON.parse(
   readFileSync(new URL("./package.json", import.meta.url), "utf8")
 );
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: "./",
   plugins: [react()],
   define: {
@@ -15,6 +16,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     rollupOptions: {
+      ...(mode === "factory" ? { input: fileURLToPath(new URL("./factory.html",import.meta.url)) } : {}),
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
@@ -26,4 +28,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

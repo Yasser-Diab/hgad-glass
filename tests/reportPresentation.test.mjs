@@ -6,6 +6,7 @@ const appSource = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf
 const styleSource = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 const themeV013Source = readFileSync(new URL("../src/styles/theme-v013.css", import.meta.url), "utf8");
 const workspaceStyles = readFileSync(new URL("../src/styles/workspaces.css", import.meta.url), "utf8");
+const ticketStyles = readFileSync(new URL("../src/styles/tickets.css", import.meta.url), "utf8");
 const groupingSource = readFileSync(new URL("../src/glassGrouping.js", import.meta.url), "utf8");
 
 function sourceBetween(start, end) {
@@ -202,30 +203,28 @@ test("appearance logo changes support admin global persistence and user local ov
 test("manufacturing ticket screen uses Arabic operator-facing labels and readable ticket text", () => {
   const manufacturingView = sourceBetween("function ManufacturingView(", "function TicketSheet(");
   const ticketHelpers = sourceBetween("function ticketDescriptionForSettings(", "function TicketCard(");
-  const noQrTicketDescriptionStyle = styleSource.slice(
-    styleSource.indexOf(".ticket-card.no-qr .ticket-description"),
-    styleSource.indexOf(".ticket-card.ticket-tiny .ticket-description")
-  );
+  const ticketDescriptionStyle = ticketStyles.match(/\.ticket-description\s*\{[^}]+\}/)[0];
 
   assert.match(manufacturingView, /تذاكر التصنيع/);
   assert.match(manufacturingView, /حفظ PDF/);
   assert.match(manufacturingView, /طباعة/);
   assert.match(manufacturingView, /بحث برقم الطلب أو العميل أو المورد أو الكود/);
   assert.match(manufacturingView, /الطابعة الافتراضية/);
-  assert.match(manufacturingView, /عرض التيكت \(مم\)/);
-  assert.match(manufacturingView, /ارتفاع التيكت \(مم\)/);
+  assert.match(manufacturingView, /عرض التذكرة \(مم\)/);
+  assert.match(manufacturingView, /ارتفاع التذكرة \(مم\)/);
+  assert.match(manufacturingView, /وحدة مقاس الزجاج[\s\S]*ملليمتر[\s\S]*سنتيمتر/);
   assert.doesNotMatch(manufacturingView, /Manufacturing Tickets|Save as PDF|>Print<|Ticket width|Ticket height|Default printer|Search order|No matching saved orders/);
 
   assert.match(appSource, /const TICKET_FIELD_DEFS = \[[\s\S]*بيان الزجاج[\s\S]*الشركة المصنعة[\s\S]*ترقيم البند/);
-  assert.match(ticketHelpers, /\["رقم الطلب"/);
+  assert.match(appSource, /className="ticket-order-no"/);
   assert.match(ticketHelpers, /\["العميل"/);
   assert.match(ticketHelpers, /\["المورد"/);
   assert.match(ticketHelpers, /\["المشروع"/);
   assert.match(ticketHelpers, /\["التاريخ"/);
   assert.match(ticketHelpers, /\["العدد"/);
   assert.doesNotMatch(ticketHelpers, /\["Order"|\["Customer"|\["Supplier"|\["Project"|\["Date"|\["Qty"/);
-  assert.match(noQrTicketDescriptionStyle, /white-space:\s*normal/);
-  assert.doesNotMatch(noQrTicketDescriptionStyle, /white-space:\s*nowrap/);
+  assert.match(ticketDescriptionStyle, /white-space:\s*normal/);
+  assert.doesNotMatch(ticketDescriptionStyle, /line-clamp|text-overflow/);
 });
 
 test("manufacturing ticket order picker keeps a readable scrollable aside", () => {
@@ -237,8 +236,8 @@ test("manufacturing ticket order picker keeps a readable scrollable aside", () =
   assert.match(styleSource, /\.manufacturing-sidebar\s*\{[\s\S]*grid-area:\s*sidebar[\s\S]*grid-template-rows:\s*auto minmax\(0,\s*1fr\)/);
   assert.match(styleSource, /\.manufacturing-main\s*\{[\s\S]*grid-area:\s*main[\s\S]*overflow:\s*auto/);
   assert.match(styleSource, /\.order-pick-list\s*\{[\s\S]*align-content:\s*start[\s\S]*min-height:\s*0[\s\S]*max-height:\s*none[\s\S]*overflow:\s*auto/);
-  assert.match(styleSource, /\.order-pick-item\s*\{[\s\S]*min-height:\s*104px/);
-  assert.match(styleSource, /\.order-pick-list \.order-pick-select\s*\{[\s\S]*min-height:\s*104px/);
+  assert.match(styleSource, /\.order-pick-item\s*\{[^}]*min-height:\s*70px/);
+  assert.match(styleSource, /\.order-pick-list \.order-pick-select\s*\{[^}]*min-height:\s*70px/);
   assert.match(styleSource, /@media \(max-width: 1050px\)\s*\{[\s\S]*grid-template-areas:\s*"sidebar"\s*"main"/);
-  assert.match(styleSource, /@media \(max-width: 1050px\)\s*\{[\s\S]*\.order-pick-list\s*\{[\s\S]*min-height:\s*300px[\s\S]*max-height:\s*45vh/);
+  assert.match(styleSource, /@media \(max-width: 1050px\)\s*\{[\s\S]*\.order-pick-list\s*\{[^}]*max-height:\s*min\(32dvh, 218px\)/);
 });

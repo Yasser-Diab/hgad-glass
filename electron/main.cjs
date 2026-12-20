@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, shell, dialog, Notification } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, shell, dialog, Notification, safeStorage, screen } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
@@ -46,6 +46,7 @@ const windowStatePath = path.join(app.getPath("userData"), "window-state.json");
 const offlineQueuePath = path.join(app.getPath("userData"), "offline-queue.json");
 const offlineSnapshotPath = path.join(app.getPath("userData"), "offline-snapshot.json");
 const botSettingsPath = path.join(app.getPath("userData"), "telegram-bot-settings.json");
+const botCredentialPath = path.join(app.getPath("userData"), "telegram-bot-token.bin");
 const botTopicStatePath = path.join(app.getPath("userData"), "telegram-bot-topics.json");
 const shutdownLogPath = path.join(app.getPath("userData"), "shutdown.log");
 const BROWSER_SERVER_HOST = "127.0.0.1";
@@ -212,10 +213,10 @@ function readBotSettings() {
   }
 }
 
-function readBotFolderEnv() {
+function readBotFolderEnv(filePath = path.join(botAssetsDir(), ".env")) {
   try {
     return Object.fromEntries(
-      fs.readFileSync(path.join(botAssetsDir(), ".env"), "utf8")
+      fs.readFileSync(filePath, "utf8")
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => line && !line.startsWith("#") && line.includes("="))
@@ -232,14 +233,29 @@ function readBotFolderEnv() {
   }
 }
 
-function botTokenAvailable() {
+function configuredBotToken() {
+  if (safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== "basic_text") {
+    try { return safeStorage.decryptString(fs.readFileSync(botCredentialPath)); } catch { /* Check existing local configuration. */ }
+  }
   const folderEnv = readBotFolderEnv();
-  return !!(
+  return (
     folderEnv.BOT_TOKEN ||
     folderEnv.TELEGRAM_BOT_TOKEN ||
     process.env.BOT_TOKEN ||
     process.env.TELEGRAM_BOT_TOKEN
   );
+}
+
+function botTokenAvailable() { return !!configuredBotToken(); }
+
+function saveBotCredential(token) {
+  if (typeof token !== "string" || !/^\d{5,20}:[A-Za-z0-9_-]{20,100}$/.test(token)) return false;
+  if (!safeStorage.isEncryptionAvailable() || safeStorage.getSelectedStorageBackend?.() === "basic_text") return false;
+  fs.mkdirSync(path.dirname(botCredentialPath),{recursive:true});
+  const tmp = `${botCredentialPath}.tmp`;
+  fs.writeFileSync(tmp,safeStorage.encryptString(token),{mode:0o600});
+  fs.renameSync(tmp,botCredentialPath);
+  return true;
 }
 
 function normalizeTelegramSupabaseSession(session = {}) {
@@ -639,8 +655,8 @@ function forceFocusReset() {
 }
 
 async function printHtml(payload = {}) {
-  const widthMicrons = Math.max(10000, Math.round(Number(payload.widthMm || 90) * 1000));
-  const heightMicrons = Math.max(10000, Math.round(Number(payload.heightMm || 55) * 1000));
+  const widthMicrons = Math.max(10000, Math.round(Number(payload.widthMm || 100) * 1000));
+  const heightMicrons = Math.max(10000, Math.round(Number(payload.heightMm || 50) * 1000));
   const restoreFocus = shouldRestoreMainWindowFocus();
   const printWindow = new BrowserWindow({
     show: false,
@@ -648,8 +664,12 @@ async function printHtml(payload = {}) {
     height: 700,
     webPreferences: { sandbox: true }
   });
+  const tempPath = path.join(app.getPath("temp"), `glass-orders-tickets-${Date.now()}-${Math.random().toString(16).slice(2)}.html`);
   try {
-    await printWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(String(payload.html || ""))}`);
+    fs.writeFileSync(tempPath, String(payload.html || ""), "utf8");
+    await printWindow.loadFile(tempPath);
+    await waitForPrintableContent(printWindow.webContents);
+    if (payload.ticket) return await require("./label-output.cjs").printLabel(mainWindow,printWindow.webContents,payload);
     await new Promise((resolve, reject) => {
       printWindow.webContents.print({
         silent: false,
@@ -662,6 +682,11 @@ async function printHtml(payload = {}) {
     return { ok: true };
   } finally {
     if (!printWindow.isDestroyed()) printWindow.close();
+    try {
+      fs.unlinkSync(tempPath);
+    } catch {
+      // Temporary print HTML cleanup is best effort.
+    }
     restoreMainWindowFocus(restoreFocus);
   }
 }
@@ -1067,7 +1092,7 @@ async function startTelegramBot(options = {}) {
   if (incomingSession) telegramSupabaseSession = incomingSession;
   const runSession = telegramSupabaseSession;
   const missingConfiguration = [
-    !botTokenAvailable() && "Telegram bot token in telegram_excel_bot/.env",
+    !botTokenAvailable() && "Telegram bot token in desktop settings",
     !runSession && "signed-in Supabase session"
   ].filter(Boolean);
   if (missingConfiguration.length) {
@@ -1114,6 +1139,7 @@ async function startTelegramBot(options = {}) {
         ELECTRON_RUN_AS_NODE: "1",
         NODE_PATH: [nodePath, process.env.NODE_PATH || ""].filter(Boolean).join(path.delimiter),
         GLASS_ORDERS_BOT_DIR: scriptDir,
+        BOT_TOKEN: configuredBotToken(),
         GLASS_ORDERS_WORKBOOK_PATH: process.env.GLASS_ORDERS_WORKBOOK_PATH || packagedWorkbookPath(),
         EXCEL_FILE: process.env.EXCEL_FILE || packagedWorkbookPath(),
         VITE_SUPABASE_URL: runSession.supabaseUrl,
@@ -1276,14 +1302,16 @@ function createApplicationMenu() {
 function createWindow(options = {}) {
   const savedState = readWindowState();
   const bounds = savedState.bounds || {};
+  const display = Number.isFinite(bounds.x) && Number.isFinite(bounds.y) ? screen.getDisplayMatching(bounds) : screen.getPrimaryDisplay();
+  const {width,height} = display.workAreaSize;
   const win = new BrowserWindow({
     show: options.show !== false,
-    width: bounds.width || 1440,
-    height: bounds.height || 920,
-    x: bounds.x,
-    y: bounds.y,
-    minWidth: 1100,
-    minHeight: 720,
+    width: Math.min(bounds.width || 1440,Math.floor(width*.94)),
+    height: Math.min(bounds.height || 920,Math.floor(height*.92)),
+    x: Number.isFinite(bounds.x) ? Math.max(display.workArea.x,Math.min(display.workArea.x+width-380,bounds.x)) : undefined,
+    y: Number.isFinite(bounds.y) ? Math.max(display.workArea.y,Math.min(display.workArea.y+height-140,bounds.y)) : undefined,
+    minWidth: 380,
+    minHeight: 480,
     backgroundColor: "#07080b",
     title: "Y.D Glass Manager",
     icon: windowIconPath,
@@ -1295,8 +1323,6 @@ function createWindow(options = {}) {
   });
 
   mainWindow = win;
-  if (savedState.isMaximized) win.maximize();
-  if (savedState.isFullScreen) win.setFullScreen(true);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -1380,6 +1406,10 @@ ipcMain.handle("glass-orders:stop-telegram-bot", (_event, options = {}) => stopT
 ipcMain.handle("glass-orders:sync-telegram-session", (_event, session = {}) => syncTelegramBotSession(session));
 ipcMain.handle("glass-orders:telegram-bot-status", () => botStatus());
 ipcMain.handle("glass-orders:telegram-bot-settings", () => publicBotSettings());
+ipcMain.handle("glass-orders:telegram-bot-credential", (event,token) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow?.webContents.mainFrame || telegramBotProcess) return {ok:false};
+  try { return {ok:saveBotCredential(token)}; } catch { return {ok:false}; }
+});
 ipcMain.handle("glass-orders:update-telegram-bot-settings", (_event, patch = {}) => publicBotSettings(saveBotSettings(patch)));
 ipcMain.handle("glass-orders:write-offline-queue", (_event, payload = {}) => writeJsonFile(offlineQueuePath, payload));
 ipcMain.handle("glass-orders:write-offline-snapshot", (_event, payload = {}) => writeJsonFile(offlineSnapshotPath, payload));
