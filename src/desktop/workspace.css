@@ -15,6 +15,7 @@
 .glass-taskbar > button { flex: none; min-height: 34px; padding: 4px 9px; }
 .glass-taskbar time { flex: none; color: var(--muted); font-size: 12px; }
 .glass-taskbar-tabs { min-width: 0; flex: 1; gap: 5px; overflow: auto; scrollbar-width: thin; }
+.glass-taskbar-tabs > .glass-shortcut { flex:none; padding:5px; min-block-size:31px; color:var(--muted); background:transparent; border-color:transparent; }
 .glass-task { flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .glass-task.current, .glass-taskbar [aria-current="page"] { background: color-mix(in srgb,var(--gold) 13%,var(--surface)); }
 .glass-task button { gap: 6px; min-block-size: 31px; padding: 4px 7px; border: 0; border-radius: 0; background: transparent; font-size: 12px; }

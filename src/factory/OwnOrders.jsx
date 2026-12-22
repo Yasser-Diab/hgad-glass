@@ -47,7 +47,9 @@ export function OwnOrders({client,profile,customers,jobs,request,notify,onAccoun
   const totals=useMemo(()=>orderTotals(draft),[draft]);
   const smartOptions=useMemo(()=>buildSmartOptions({learnedTableOptions:learned}),[learned]);
   const projects=useMemo(()=>[...new Set(jobs.map(job=>job.project).filter(Boolean))],[jobs]);
-  useWindowDetail(draft.orderNo,()=>onAccounts(draft.customerId));
+  useWindowDetail(saved?.orderNo,()=>{
+    if (!dirty.current || window.confirm("إغلاق الطلب والعودة دون حفظ التعديلات؟")) reset(empty());
+  });
   function mark(value) {dirty.current=value;onDirty(value);}
   function setDraft(next){ mark(true);write(next); }
   function reset(order,record=null) {

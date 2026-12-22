@@ -57,6 +57,7 @@ export function CustomerLedger({client,customers,profile,request,onEntry,notify,
   const [from,setFrom]=useState("");
   const [to,setTo]=useState("");
   const last=useRef(null);
+  const priced=useRef(null);
   const page=useRef(null);
   const controls=useRecords("factory-clients","name");
   const current=data?.customer.id===id?data:null;
@@ -66,13 +67,16 @@ export function CustomerLedger({client,customers,profile,request,onEntry,notify,
     select(key); setForm(null);setFailure("");setFrom("");setTo("");
   }
   useWindowDetail(form?.type==="customer" ? (form.revision?"تعديل العميل":"عميل جديد") :
-    form?.type==="price" ? "تسعير "+form.number : form?.type==="payment" ? "دفعة العميل" : current?.customer.name,()=>form?setForm(null):open(""));
+    form?.type==="price" ? "تسعير "+form.number : form?.type==="payment" ? "دفعة العميل" : current?.customer.name,()=>{
+      if (!form) open("");
+      else if (!busy && window.confirm("إلغاء التعديلات غير المحفوظة؟")) setForm(null);
+    });
   useEffect(()=>{
-    if(!request?.pricing || request.id!==id || request!==last.current)return;
+    if(!request?.pricing || request.id!==id || request!==last.current || request===priced.current)return;
     let active=true;
     setBusy(true);
     glassRpc(client,"glass_hgad_pricing",{in_job:request.pricing})
-      .then(value=>{if(active)setForm({...value,type:"price"});})
+      .then(value=>{if(active){priced.current=request;setForm({...value,type:"price"});}})
       .catch(error=>{if(active)notify(billingError(error));})
       .finally(()=>{if(active)setBusy(false);});
     return ()=>{active=false;setBusy(false);};

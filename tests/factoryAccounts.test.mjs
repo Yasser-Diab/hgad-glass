@@ -1,7 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {accountMessage,createFactoryMember,supplyAlias} from "../src/factory/accounts.js";
+import {accountMessage,changeOwnPassword,createFactoryMember,resetFactoryPassword,supplyAlias} from "../src/factory/accounts.js";
 import {isPdfPrinter,ticketLayoutMetrics} from "../src/manufacturingTickets.js";
+
+test("own changes use the current password while staff resets send only the assigned identity",async()=>{
+  const client={auth:{updateUser:async args=>{
+    assert.deepEqual(args,{current_password:"old password",password:"replacement password"});
+    return {data:{user:{id:"caller"}}};
+  }},functions:{invoke:async(name,{body})=>{
+    assert.equal(name,"glass-factory-admin");
+    assert.deepEqual(body,{action:"reset-password",memberId:"staff",supplierId:"one",password:"new staff password"});
+    return {data:{ok:true}};
+  }}};
+  await changeOwnPassword(client,"old password","replacement password");
+  await resetFactoryPassword(client,{id:"staff",supplier_id:"one",role:"manager"},"new staff password");
+  client.auth.updateUser=async()=>({error:{code:"invalid_credentials"}});
+  await assert.rejects(changeOwnPassword(client,"wrong","unused"),e=>/الحالية/.test(accountMessage(e)));
+});
 
 test("duplicate Supply login is explained without silently trying a new address", async () => {
   const calls=[];

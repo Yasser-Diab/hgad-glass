@@ -17,6 +17,7 @@ import "../styles/theme-v013.css";
 import "./factory.css";
 import { factoryLabelDocument } from "./labels.js";
 import { FactoryAdmin } from "./FactoryAdmin.jsx";
+import { FactorySettings } from "./FactorySettings.jsx";
 import { TICKET_PRESETS, normalizeTicketPreferences, ticketPaperSize } from "../manufacturingTickets.js";
 
 const url = import.meta.env.VITE_SUPABASE_URL || "";
@@ -48,7 +49,7 @@ function FactoryApp() {
   const [workspace,setWorkspace] = useState(null);
   const [pending,setPending] = useState(false);
   const [error,setError] = useState(client ? "" : "إعداد الاتصال بالمصنع غير متاح.");
-  const desk=useDesktopWindows(session?.user?.id && "supply:"+session.user.id,"jobs");
+  const desk=useDesktopWindows(session?.user?.id && workspace?.profile && "supply:"+session.user.id,"jobs");
   const {active:tab,show:setTab}=desk;
   const [accountsRequest,showAccounts]=useState(null);
   const [entryRequest,showEntry]=useState(null);
@@ -79,6 +80,18 @@ function FactoryApp() {
   const inFlight = useRef(false);
   const pulse = useRef(null);
   const profile = workspace?.profile;
+  const role=profile?.role;
+  useEffect(()=>{
+    if (!role || role==="master") return;
+    if (role!=="manager") {
+      dirty.current=false;
+      showAccounts(null);showEntry(null);
+      desk.close("accounts");desk.close("own");
+    }
+    if (!["manager","dispatch"].includes(role)) {
+      desk.close("load");setPreload("");setShipment(null);
+    }
+  },[role]);
 
   useEffect(() => {
     if (!client) return;
@@ -206,15 +219,25 @@ function FactoryApp() {
   const nav=profile.role==="master"?[["jobs","إدارة الموردين",Settings]]:[
     ["jobs","طلبات المصنع",ClipboardList],...(canDispatch?[["load","تحميل الشحنات",Truck]]:[]),["inbox","التنبيهات",Bell],
     ...(profile.role==="manager"?[["own","طلبات العملاء",UsersRound],["accounts","حسابات العملاء",Banknote]]:[])];
+  const settingsTitle=profile.role==="master"?"إعدادات الحساب":"إعدادات المصنع";
+  nav.push(["settings",settingsTitle,Settings]);
+  function hasDraft(id) {
+    return (id==="own" && dirty.current) || !!document.querySelector(
+      `.desk-window[data-window="${id}"] :is([data-unsaved="true"],.billing-editor,.scan-footer)`
+    );
+  }
   function closeTab(id) {
-    if ((id==="own"&&dirty.current||id==="accounts"||id==="load"||profile.role==="master") && !window.confirm("إغلاق النافذة؟ ستفقد أي بيانات لم تحفظها.")) return;
+    if (hasDraft(id) && !window.confirm("إغلاق النافذة؟ ستفقد أي بيانات لم تحفظها.")) return false;
     desk.close(id);
     if(id==="own"){dirty.current=false;showEntry(null);}
     if(id==="accounts")showAccounts(null);
     if(id==="jobs")setJobId("");
     if(id==="load"){setShipment(null);setPreload("");}
   }
-  function openAccounts(id,create=false,pricing=null){showAccounts({id,create,pricing});setTab("accounts");}
+  function openAccounts(id,create=false,pricing=null){
+    if (hasDraft("accounts") && !window.confirm("إلغاء تعديلات الحساب غير المحفوظة؟")) return;
+    showAccounts({id,create,pricing});setTab("accounts");
+  }
   function openEntry(value){showEntry(value);setTab("own");}
   function onSaved(id){
     setJobId(id);setFilter("");setQuery("");bumpBills(n=>n+1);
@@ -226,11 +249,12 @@ function FactoryApp() {
     <header className="factory-header">
       <img src={appLogo} alt="Y.D"/>
       <div className="supply-title"><strong dir="ltr">{title}</strong><small>{[profile.supplier,profile.name].filter(Boolean).join(" · ")}</small></div>
-      <Breadcrumbs desk={desk} tabs={nav} detail={tab==="jobs"?selected?.orderNo:desk.detail?.name} onParent={tab==="jobs"?()=>setJobId(""):desk.detail?.back}/>
+      <Breadcrumbs desk={desk} onClose={closeTab} tabs={nav} detail={tab==="jobs"?selected?.orderNo:desk.detail?.name} onParent={tab==="jobs"?()=>setJobId(""):desk.detail?.back}/>
       <div className="actions">
         <select aria-label="المظهر" value={theme} onChange={(event)=>setTheme(event.target.value)}>{Object.entries(factoryThemes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>
+        <button type="button" title={settingsTitle} aria-label={settingsTitle} onClick={()=>setTab("settings")}><Settings size={17}/></button>
         <button type="button" title="تحديث" aria-label="تحديث" onClick={()=>{bumpBills(n=>n+1);if(profile.role==="master")loadAdminSuppliers().catch(()=>setError("تعذر تحميل قائمة الموردين."));else refresh();}}><RefreshCw size={17}/></button>
-        <button type="button" title="خروج" aria-label="خروج" onClick={()=>{if(!dirty.current||confirm("الخروج دون حفظ الطلب؟"))client.auth.signOut({scope:"local"});}}><LogOut size={17}/></button>
+        <button type="button" title="خروج" aria-label="خروج" onClick={()=>{if(!desk.open.some(hasDraft)||confirm("الخروج دون حفظ التعديلات؟"))client.auth.signOut({scope:"local"});}}><LogOut size={17}/></button>
       </div>
     </header>
     {(error||message)&&<div className="notice" role="status"><span>{error||message}</span><button onClick={()=>{notify("");setError("");}}>إغلاق</button></div>}
@@ -238,11 +262,12 @@ function FactoryApp() {
       <nav className="record-grid supply-launcher">{nav.map(([id,label,Icon])=><button type="button" key={id} onClick={()=>setTab(id)}><Icon size={20}/>{label}</button>)}</nav>
       {desk.open.filter(id=>nav.some(([key])=>key===id)).map((tab,index)=>
         <DesktopWindow key={desk.owner+tab} desk={desk} id={tab} index={index} title={nav.find(([id])=>id===tab)?.[1]} close={closeTab} access={profile.role} snapshot={workspace}>
-    {profile.role==="master" && <FactoryAdmin client={client} suppliers={adminSuppliers} refresh={loadAdminSuppliers} />}
+    {tab==="jobs" && profile.role==="master" && <FactoryAdmin client={client} profile={profile} suppliers={adminSuppliers} refresh={loadAdminSuppliers} />}
+    {tab==="settings" && <FactorySettings key={profile.role} client={client} profile={profile} email={session.user.email} refresh={refresh}/>}
     {tab === "jobs" && profile.role !== "master" && <section className="factory-jobs" aria-label="قائمة طلبات المصنع"><div className="factory-filters"><label><Search size={17} /><input aria-label="بحث الطلبات" placeholder="رقم الطلب أو العميل أو المستفيد أو المشروع" value={query} onChange={(event) => setQuery(event.target.value)} /></label><select aria-label="مرحلة التصنيع" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">كل المراحل</option>{Object.entries(labels).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></div>
       <RecordTools label="طلبات المصنع" controls={jobs} sorts={[["number","رقم الطلب"],["customer","العميل"],["project","المشروع"]]}/>
       <div className="factory-job-layout"><div className="factory-job-list" data-view={jobs.view}>{visible.map((job) => <button key={job.id} className={job.id === jobId ? "active" : ""} type="button" onClick={() => setJobId(job.id)}><strong dir="ltr">{job.orderNo}</strong><span>{[job.customer,job.beneficiary,job.project].filter(Boolean).join(" / ")}</span><small className={`factory-state state-${job.state}`}>{labels[job.state]}</small></button>)}{!visible.length && <p>لا توجد طلبات مطابقة.</p>}</div>
-      {selected ? <JobDetail job={selected} pending={pending} onAccount={profile.role==="manager"&&selected.state!=="withdrawn"?async()=>{
+      {selected ? <JobDetail key={profile.ticketDefaults?.revision || 0} defaults={profile.ticketDefaults} job={selected} pending={pending} onAccount={profile.role==="manager"&&selected.state!=="withdrawn"?async()=>{
         if(!selected.own){
           const buyer=workspace.customers.find(c=>c.is_hgad);
           if(!buyer){notify("لم يتم ربط الطلب بحساب HGAD. حدّث قائمة الطلبات.");return;}
@@ -266,17 +291,20 @@ function FactoryApp() {
       request={accountsRequest} onEntry={openEntry} refresh={refresh} notify={notify} desktopPrint={desktopPrint} pulse={pulseKey+":"+billVersion}/>}
         </DesktopWindow>)}
     </div>
-    <GlassTaskbar tabs={nav} open={desk.open} pinned={nav.map(([id])=>id)} active={tab} onNavigate={setTab}
+    <GlassTaskbar tabs={nav} open={desk.open} pinned={[]} active={tab} onNavigate={setTab}
       onClose={closeTab} onToggle={desk.minimize} version={version}/>
   </main>;
 }
 
-function JobDetail({job,pending,canDispatch,canProduce,onNext,onLoad,onPrint,onAccount}) {
+function JobDetail({job,defaults,pending,canDispatch,canProduce,onNext,onLoad,onPrint,onAccount}) {
   const [paper,setPaper] = useState(() => {
+    if (defaults) return normalizeTicketPreferences(defaults);
     try { return normalizeTicketPreferences(JSON.parse(localStorage.getItem("yd-supply-ticket-paper") || "{}")); }
     catch { return normalizeTicketPreferences(); }
   });
-  useEffect(() => { localStorage.setItem("yd-supply-ticket-paper",JSON.stringify(paper)); },[paper]);
+  useEffect(() => {
+    if (!defaults) localStorage.setItem("yd-supply-ticket-paper",JSON.stringify(paper));
+  },[paper,defaults]);
   const next = nextStates[job.state];
   return <section className="factory-job-detail" aria-label="تفاصيل الطلب"><header><div><h2 dir="ltr">{job.orderNo}</h2><span>العميل: <bdi>{job.customer}</bdi></span>
       {job.beneficiary&&<div>المستفيد: <bdi>{job.beneficiary}</bdi></div>}

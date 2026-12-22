@@ -17,9 +17,17 @@ const messages = {
   lookup_failed:"تعذر التحقق من حساب المصنع. أعد المحاولة بعد استعادة الاتصال.",
   create_failed:"تعذر تسجيل بيانات الدخول لدى خدمة الحسابات. أعد المحاولة لاحقاً.",
   23505:"اسم المورد مسجل بالفعل. اختره من القائمة.",
-  42501:"هذه العملية متاحة لمسؤول التوريد الرئيسي فقط.",
+  42501:"ليست لديك صلاحية لتنفيذ هذه العملية لهذا المصنع.",
   401:"انتهت صلاحية الجلسة. سجّل دخولك من جديد.",
-  403:"هذه العملية متاحة لمسؤول التوريد الرئيسي فقط.",
+  403:"ليست لديك صلاحية إدارة هذا الحساب.",
+  access_denied:"لا يمكنك تعديل بيانات هذا الحساب. راجع صلاحيتك والمصنع المختار.",
+  same_password:"اختر كلمة مرور مختلفة عن الحالية.",
+  invalid_credentials:"كلمة المرور الحالية غير صحيحة.",
+  current_password_invalid:"كلمة المرور الحالية غير صحيحة.",
+  invalid_current_password:"كلمة المرور الحالية غير صحيحة.",
+  reauthentication_needed:"سجّل الدخول من جديد لتأكيد هويتك قبل تغيير كلمة المرور.",
+  reset_failed:"تعذر تغيير كلمة المرور. حاول مرة أخرى.",
+  over_request_rate_limit:"محاولات كثيرة. انتظر قليلاً قبل المحاولة من جديد.",
   429:"محاولات كثيرة. انتظر قليلاً قبل المحاولة من جديد."
 };
 
@@ -27,8 +35,21 @@ export function accountMessage(reason) {
   return messages[reason?.code] || "تعذر الاتصال بخدمة الحسابات. حدّث القائمة قبل إعادة المحاولة.";
 }
 
-export async function createFactoryMember(client, details) {
-  const body = {...details,action:"create-member",name:details.name.trim(),email:details.email.trim().toLowerCase()};
+export function createFactoryMember(client, details) {
+  return teamAction(client,{...details,action:"create-member",name:details.name.trim(),email:details.email.trim().toLowerCase()});
+}
+
+export function resetFactoryPassword(client,member,password) {
+  return teamAction(client,{action:"reset-password",supplierId:member.supplier_id,memberId:member.id,password});
+}
+
+export async function changeOwnPassword(client,current,password) {
+  const {data,error}=await client.auth.updateUser({current_password:current,password});
+  if (error) throw error;
+  if (!data?.user) throw Object.assign(new Error("Password change failed"),{code:"reset_failed"});
+}
+
+async function teamAction(client,body) {
   const {data,error} = await client.functions.invoke("glass-factory-admin",{body});
   if (data?.ok && !error) return data;
   const response = error?.context;

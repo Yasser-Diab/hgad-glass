@@ -16,40 +16,45 @@ export function useWindowDetail(name,onBack) {
 
 // Open tabs, visible windows (back to front) and saved bounds have separate lifetimes.
 export function useDesktopWindows(owner, initial = "desktop") {
-  const [state,setState] = useState({open:[],stack:[],trail:[]});
+  const [state,setState] = useState({open:[],stack:[]});
   const [details,setDetails] = useState({});
   const active = state.stack.at(-1) || "desktop";
   const open = React.useCallback(id => {
     setState(s => {
       if (!id || id==="desktop") return {...s,stack:[]};
       if (id===s.stack.at(-1)) return s;
-      const append = list => [...list.filter(v=>v!==id),id];
-      return {open:s.open.includes(id)?s.open:[...s.open,id],stack:append(s.stack),trail:append(s.trail)};
+      return {open:s.open.includes(id)?s.open:[...s.open,id],stack:[...s.stack.filter(v=>v!==id),id]};
     });
   },[]);
   React.useLayoutEffect(()=>{
-    setState({open:[],stack:[],trail:[]});
+    setState({open:[],stack:[]});
     setDetails({});
     if(owner) open(initial);
   },[owner,initial,open]);
   const minimize = id=>setState(s=>({...s,stack:s.stack.filter(v=>v!==id)}));
   const close = id=>{
-    setState(s=>({...s,open:s.open.filter(v=>v!==id),stack:s.stack.filter(v=>v!==id)}));
+    setState(s=>({open:s.open.filter(v=>v!==id),stack:s.stack.filter(v=>v!==id)}));
     setDetails(d=>({...d,[id]:null}));
   };
   const update = React.useCallback((id,value)=>setDetails(d=>({...d,[id]:value})),[]);
   return {...state,owner,active,show:open,minimize,close,update,detail:details[active]};
 }
 
-export function Breadcrumbs({desk,tabs,detail,onParent}) {
+export function Breadcrumbs({desk,tabs,detail,onParent,onClose}) {
   const path = React.useRef(null);
   const current = desk.active;
   const title = id=>tabs.find(([key])=>key===id)?.[1];
-  const trail = desk.trail.filter(id=>title(id)&&id!==current);
-  React.useLayoutEffect(()=>{if(path.current) path.current.scrollLeft=-path.current.scrollWidth;},[current,detail]);
+  const trail = desk.stack.slice(0,-1).filter(title);
+  function backTo(target) {
+    // Walk the visible stack only. Minimized windows keep their drafts.
+    for (const id of [...desk.stack].reverse()) {
+      if (id === target || onClose(id) === false) break;
+    }
+  }
+  React.useLayoutEffect(()=>{if(path.current) path.current.scrollLeft=-path.current.scrollWidth;},[current,detail,trail.length]);
   return <nav aria-label="مسار التنقل" className="window-path" ref={path}>
-    <button type="button" onClick={()=>desk.show("desktop")} title="سطح المكتب"><Home size={16}/>سطح المكتب</button>
-    {trail.map(id=><React.Fragment key={id}><ChevronLeft size={14}/><button type="button" onClick={()=>desk.show(id)}>{title(id)}</button></React.Fragment>)}
+    <button type="button" onClick={()=>backTo("desktop")} title="سطح المكتب" aria-label="سطح المكتب"><Home size={16}/><span>سطح المكتب</span></button>
+    {trail.map(id=><React.Fragment key={id}><ChevronLeft size={14}/><button type="button" onClick={()=>backTo(id)}>{title(id)}</button></React.Fragment>)}
     {current!=="desktop" && <><ChevronLeft size={14}/><h1>{onParent && detail ? <button type="button" onClick={onParent}>{title(current)}</button> : title(current)}</h1>
     {detail && <><ChevronLeft size={14}/><bdi title={detail}>{detail}</bdi></>}</>}
   </nav>;

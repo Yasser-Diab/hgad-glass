@@ -11,6 +11,7 @@ const leanSync = sql("20261219181442_linked_workspaces_and_lean_sync");
 const supplyLogin = sql("20261220125901_supply_login_and_label_signal");
 const accounts = sql("20261220190608_factory_customer_ledger_and_order_codes");
 const linked = sql("20261220192456_supplier_beneficiaries_and_manual_receiving");
+const team = sql("20261222141144_factory_team_settings");
 const uuid = (number) => `00000000-0000-4000-8000-${String(number).padStart(12,"0")}`;
 const date = "2026-12-19T12:00:00Z";
 
@@ -58,7 +59,7 @@ async function fixture(type = "text", connection, lean = false) {
       end $$;
       insert into auth.users values
         ('${uuid(1)}','master@example.test',now(),'{}'),('${uuid(2)}','operator@example.test',now(),'{}'),
-        ('${uuid(3)}','a@example.test',now(),'{"glass_factory_only":true}'),('${uuid(4)}','b@example.test',now(),'{"glass_factory_only":true}'),
+        ('${uuid(3)}','a@example.test',now(),'{"glass_factory_only":true,"supply_supplier":"${uuid(10)}","supply_master":"${uuid(1)}"}'),('${uuid(4)}','b@example.test',now(),'{"glass_factory_only":true,"supply_supplier":"${uuid(11)}","supply_master":"${uuid(1)}"}'),
         ('${uuid(5)}','guest@example.test',now(),'{}');
       insert into public.users values ('${uuid(1)}','Master','admin',true),('${uuid(2)}','Operator','user',true);
       insert into public.suppliers values ('${uuid(10)}','Factory A'),('${uuid(11)}','Factory B');
@@ -73,7 +74,7 @@ async function fixture(type = "text", connection, lean = false) {
     `);
     await db.exec(labels);
     await db.exec(logistics);
-    if (lean) await db.exec(leanSync + "\n" + supplyLogin + "\n" + accounts + "\n" + linked);
+    if (lean) await db.exec(leanSync + "\n" + supplyLogin + "\n" + accounts + "\n" + linked + "\n" + team);
     return db;
   } catch (error) {
     if (!connection) await db.close();
@@ -221,6 +222,68 @@ test("Supply onboarding isolates existing Manager users and restricts resumption
   assert.deepEqual(delta.orders,[]);
   await issue(db,20,2);
   assert.deepEqual(await one(db,"select public.glass_sync_delta(1)"),{revision:1});
+});
+
+test("Supply managers administer their own team and defaults without access to another factory", async t=>{
+  const db=await fixture("uuid",null,true);
+  t.after(()=>db.close());
+  const staff=(supplier=null)=>one(db,"select public.glass_factory_staff($1)",[supplier && uuid(supplier)]);
+  const provision=(actor,user,factory,role="manager")=>one(db,"select public.glass_provision_factory_member($1,$2,$3,'Member',$4)",[uuid(actor),uuid(user),uuid(factory),role]);
+  const manage=(id,role,enabled=true)=>one(db,"select public.glass_manage_factory_member($1,$2,$3)",[uuid(id),role,enabled]);
+  const reset=(actor,factory,id)=>one(db,"select public.glass_supply_reset_allowed($1,$2,$3)",[uuid(actor),uuid(factory),uuid(id)]);
+  const defaults=(revision=0)=>one(db,"select public.glass_save_factory_settings(75,40,'cm',$1)",[revision]);
+  const workspace=()=>one(db,"select public.glass_supply_workspace()");
+  await db.query("update auth.users set raw_app_meta_data=$1::jsonb where id=$2",[JSON.stringify({glass_factory_only:true,supply_supplier:uuid(10),supply_master:uuid(3)}),uuid(5)]);
+  await as(db,1,"service_role");
+  await one(db,"select public.glass_set_factory_master($1)",[uuid(1)]);
+  await provision(1,3,10);
+  await provision(1,4,11);
+  await assert.rejects(provision(3,5,11),/GLASS_MASTER_REQUIRED/);
+  await assert.rejects(provision(4,5,11),/GLASS_INVALID_FACTORY_MEMBER/);
+  assert.equal((await one(db,"select public.glass_supply_login_state($1,'guest@example.test',$2)",[uuid(3),uuid(10)])).state,"pending");
+  await provision(3,5,10,"production");
+  assert.equal(await reset(3,10,5),true);
+  assert.equal(await reset(1,11,4),true);
+  for (const id of [1,2,3,4]) assert.equal(await reset(3,10,id),false);
+  await assert.rejects(reset(3,11,4),/GLASS_MASTER_REQUIRED/);
+  await assert.rejects(reset(5,10,3),/GLASS_MASTER_REQUIRED/);
+  await as(db,3);
+  assert.deepEqual((await staff()).map(m=>m.supplier_id),[uuid(10),uuid(10)]);
+  await assert.rejects(staff(11),/GLASS_ACCESS_DENIED/);
+  await assert.rejects(reset(1,10,5),/permission denied/);
+  await assert.rejects(provision(1,5,10),/permission denied/);
+  await assert.rejects(manage(4,"production"),/GLASS_MASTER_REQUIRED/);
+  await assert.rejects(manage(3,"dispatch",false),/GLASS_ACCESS_DENIED/);
+  await assert.rejects(manage(5,"master"),/GLASS_INVALID_FACTORY_MEMBER/);
+  const before=await workspace();
+  assert.equal(before.profile.supplierId,uuid(10));
+  assert.equal(await defaults(),1);
+  await assert.rejects(defaults(),/GLASS_SETTINGS_CONFLICT/);
+  await assert.rejects(one(db,"select * from app_private.glass_factory_settings"),/permission denied/);
+  assert.notDeepEqual((await workspace()).pulse,before.pulse);
+  await manage(5,"dispatch");
+  await as(db,5);
+  const {profile}=await workspace();
+  assert.equal(profile.role,"dispatch");
+  assert.deepEqual(profile.ticketDefaults,{widthMm:75,heightMm:40,measurementUnit:"cm",revision:1});
+  await assert.rejects(staff(),/GLASS_MASTER_REQUIRED/);
+  await assert.rejects(defaults(1),/GLASS_ACCESS_DENIED/);
+  await assert.rejects(manage(3,"dispatch"),/GLASS_MASTER_REQUIRED/);
+  await as(db,4);
+  assert.equal((await staff()).length,1);
+  assert.equal((await workspace()).profile.ticketDefaults,null);
+  await as(db,3);
+  await manage(5,"manager",false);
+  await as(db,5);
+  await assert.rejects(workspace(),/GLASS_FACTORY_ACCESS_REQUIRED/);
+  await assert.rejects(staff(),/GLASS_MASTER_REQUIRED/);
+  await as(db,3);
+  await manage(5,"manager");
+  await as(db,5);
+  assert.equal((await staff()).length,2);
+  await as(db,1);
+  assert.equal((await staff()).length,3);
+  await manage(5,"production");
 });
 
 test("Supply loads scoped summaries and job details, only Supply dispatches", async (t) => {
@@ -441,5 +504,17 @@ test("two independent PostgreSQL sessions cannot dispatch or receive the same pi
     await first.query("reset role");
     assert.equal(await one(clients[0],"select collected_pieces from public.glass_orders where id=$1",[uuid(20)]),"2");
     assert.equal(await one(clients[0],"select jsonb_array_length(receipt_history) from public.glass_order_rows where id=$1",[uuid(30)]),1);
+    await first.query("insert into app_private.glass_factory_members(auth_user_id,supplier_id,display_name,role) values($1,$2,'Second','manager')",[uuid(5),uuid(10)]);
+    await as(clients[0],3);
+    await as(clients[1],5);
+    const disable = (db,other)=>one(db,"select public.glass_manage_factory_member($1,'manager',false)",[uuid(other)]);
+    await first.query("begin");
+    await disable(clients[0],5);
+    const competing = assert.rejects(disable(clients[1],3),{code:"42501"});
+    await first.query("select pg_sleep(0.1)");
+    await first.query("commit");
+    await competing;
+    const staff=await one(clients[0],"select public.glass_factory_staff()");
+    assert.deepEqual(staff.filter(member=>member.active).map(member=>member.id),[uuid(3)]);
   } finally { await Promise.all([first.end(),second.end()]); }
 });

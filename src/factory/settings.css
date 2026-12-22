@@ -1,0 +1,34 @@
+.factory-settings {display:grid;gap:16px;min-width:0;align-content:start;}
+.factory-settings>header,.factory-settings nav {display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.factory-settings>header {justify-content:space-between;gap:16px;padding:10px 0 16px;border-bottom:1px solid var(--line);}
+.factory-settings>header>div {min-width:0;overflow-wrap:anywhere;}
+.factory-settings>header span {font-size:14px;color:var(--muted);}
+.factory-settings h2 {font-size:18px;margin:0 0 8px;}
+.factory-admin .panel-head h2 {display:flex;align-items:center;gap:8px;}
+.factory-settings .factory-member-create {border-top:none;margin-top:0;padding-top:0;}
+@container (min-width:1080px) {
+  .factory-settings .factory-member-create {grid-template-columns:1fr 1.35fr 1fr 1fr auto;}
+}
+.factory-settings nav button[aria-pressed=true] {color:var(--gold);border-color:var(--gold);background:color-mix(in srgb,var(--gold) 8%,var(--surface));}
+.factory-password {flex:1 0 100%;min-width:0;max-width:100%;padding-block:10px;}
+.factory-password>strong {overflow-wrap:anywhere;font-size:14px;}
+.factory-shell fieldset.factory-form {border:0;margin:0;padding:12px 0 0;min-width:0;gap:12px;}
+.factory-shell .factory-form label {min-width:0;line-height:1.6;}
+.factory-shell .factory-form input,.factory-shell .factory-form select {min-width:0;max-width:100%;}
+.factory-shell .factory-staff-row {align-content:start;padding:14px;gap:10px;}
+.factory-shell .factory-staff-row>div:first-child {min-width:0;overflow-wrap:anywhere;}
+.factory-staff[data-view=cards] .factory-staff-row>bdi {order:0;}
+.factory-shell .factory-staff-row .factory-password {border-top:1px solid var(--line);}
+.factory-shell .factory-admin .factory-form button {white-space:normal;}
+@media(max-width:680px) {
+  .factory-settings>header {gap:10px;padding-block:4px 10px;}
+  .factory-settings nav {gap:6px;}
+  :root .factory-settings nav button {font-size:13px;padding:6px 9px;}
+  .factory-shell .factory-password .factory-form label {flex-basis:100%;}
+  :root .factory-shell .factory-header {flex-wrap:wrap;gap:4px;}
+  .factory-shell .factory-header .window-path {flex:1 0 100%;order:2;}
+  .factory-shell .factory-header .actions {margin-inline:0;width:100%;}
+  :root .factory-shell .factory-header .actions select {height:36px;line-height:1.4;padding-block:3px;font-size:14px;}
+  .factory-settings .factory-member-create {grid-template-columns:minmax(0,1fr);}
+  :root .factory-shell .window-path bdi {max-width:21ch;}
+}

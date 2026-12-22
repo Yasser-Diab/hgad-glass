@@ -5609,11 +5609,6 @@ function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
-    if (!currentUser || activeTab === "desktop") return;
-    setDesktopLayout((layout) => layout.open.includes(activeTab) ? layout : { ...layout,open:[...layout.open,activeTab] });
-  }, [activeTab,currentUser?.id]);
-
-  useEffect(() => {
     if (!currentUser?.id || desktopOwner !== currentUser.id || workspaceAccountRef.current !== currentUser.id) return;
     try { localStorage.setItem(`glass-desktop:${currentUser.id}`,JSON.stringify(desktopLayout)); } catch { /* Preferences are optional. */ }
   }, [desktopLayout,desktopOwner,currentUser?.id]);
@@ -6118,9 +6113,8 @@ function App() {
   }
 
   function closeWorkspace(target) {
-    if (target === "entry" && currentDraftDirty() && !confirmEntryReplace("إغلاق الإدخال مع إبقاء المسودة؟")) return;
+    if (target === "entry" && currentDraftDirty() && !confirmEntryReplace("إغلاق الإدخال مع إبقاء المسودة؟")) return false;
     desk.close(target);
-    setDesktopLayout((layout) => ({ ...layout,open:layout.open.filter((id) => id !== target) }));
   }
 
   function chooseSearchResult(result) {
@@ -6659,7 +6653,7 @@ function App() {
         <header className="topbar">
           <div className="glass-top-identity">
             <img src={appLogoSrc} alt={BRAND_NAME} />
-            <div><Breadcrumbs desk={desk} tabs={TABS} detail={shownTab==="entry"?draft.orderNo:detail?.name} onParent={detail?.back}/><span className="glass-connection" data-online={online} title={connectionLabel}>{connectionLabel}</span></div>
+            <div><Breadcrumbs desk={desk} onClose={closeWorkspace} tabs={TABS} detail={shownTab==="entry"?draft.orderNo:detail?.name} onParent={detail?.back}/><span className="glass-connection" data-online={online} title={connectionLabel}>{connectionLabel}</span></div>
           </div>
           <div className="top-actions">
             <span className="glass-account-name" dir="auto">{currentUser.display_name}</span>
@@ -6815,7 +6809,7 @@ function App() {
         {activeTab === "settings" && <SettingsView refreshAll={refresh} localStatus={localStatus} setMessage={setMessage} setLocalStatus={setLocalStatus} currentUser={currentUser} data={data} setData={setDataWithHistory} appearance={appearance} setAppearance={setAppearance} reportLogoSrc={reportLogoSrc} onCheckUpdates={() => checkForUpdates()} onOpenUpdate={openAvailableUpdate} checkingUpdates={checkingUpdates} availableUpdate={availableUpdate} appVersion={runtimeVersion} />}
         </DesktopWindow>)}
         </div>
-        <GlassTaskbar tabs={TABS} open={desktopLayout.open} pinned={desktopLayout.pinned} active={shownTab}
+        <GlassTaskbar tabs={TABS} open={desk.open} pinned={desktopLayout.pinned} active={shownTab}
           dirty={currentDraftDirty()} onNavigate={navigateToTab} onToggle={desk.minimize} onClose={closeWorkspace}
           onSearch={() => setSearchOpen(true)} version={runtimeVersion} />
       </section>

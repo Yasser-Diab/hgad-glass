@@ -26,19 +26,33 @@ Deno.serve(async (request) => {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return reply(400,{ error:"Invalid request" });
   const service = createClient(url,secret,{ auth });
-  if (body.action !== "create-member") return reply(400,{ error:"Unknown action" });
-  const { error:access } = await caller.rpc("glass_supply_master_profile");
-  if (access) return reply(403,{ error:"Factory master access required" });
+  if (!["create-member","reset-password"].includes(body.action)) return reply(400,{ error:"Unknown action" });
   const email = text(body.email,255).toLowerCase();
   const name = text(body.name,160);
   const supplier = text(body.supplierId,120);
   const role = text(body.role,20);
   const password = typeof body.password === "string" ? body.password : "";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254 || !name || !supplier || !["manager","production","dispatch"].includes(role) || password.length < 12 || password.length > 128)
+  if (!supplier || password.length < 12 || password.length > 128) return reply(400,{code:"invalid_input"});
+  if (body.action === "reset-password") {
+    const target = text(body.memberId,64);
+    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(target)) return reply(400,{code:"invalid_input"});
+    const {data:allowed,error:access} = await service.rpc("glass_supply_reset_allowed",{
+      in_actor:user.id,in_supplier:supplier,in_target:target
+    });
+    if (access || allowed !== true) return reply(403,{code:"access_denied"});
+    const {data,error} = await service.auth.admin.updateUserById(target,{password});
+    if (error || !data.user) {
+      if (["weak_password","same_password"].includes(error?.code || "")) return reply(400,{code:error?.code});
+      return reply(503,{code:"reset_failed"});
+    }
+    return reply(200,{ok:true});
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254 || !name || !["manager","production","dispatch"].includes(role))
     return reply(400,{ code:"invalid_input" });
   const {data:login,error:lookupError} = await service.rpc("glass_supply_login_state",{
     in_actor:user.id,in_email:email,in_supplier:supplier
   });
+  if (lookupError?.code === "42501") return reply(403,{code:"access_denied"});
   if (lookupError || !login) return reply(503,{code:"lookup_failed"});
   if (!["new","pending"].includes(login.state)) return reply(409,{code:login.state});
   let accountId = login.id;

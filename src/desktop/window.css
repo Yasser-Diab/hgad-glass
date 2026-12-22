@@ -64,6 +64,7 @@
   :root .glass-manager-shell .top-actions {display:flex;gap:2px;}
   .window-buttons {gap:1px;margin:0;padding:0;}
   :root .window-path > button {font-size:12px; padding:0 4px;}
+  :root .window-path > button:first-child:not(:only-child) span {display:none;}
   :root .window-path bdi {max-width:16ch;}
   :root .glass-taskbar .glass-taskbar-version {display:none;}
 }
