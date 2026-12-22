@@ -60,5 +60,46 @@ test("a factory manager can provision only after server-side supplier authorizat
   assert.equal(calls.length,0);
   allowed=true;
   assert.equal((await call(body)).status,201);
-  assert.deepEqual(calls,[{glass_factory_only:true,supply_master:"authenticated-id",supply_supplier:"one"}]);
+  assert.deepEqual(calls,[{glass_factory_only:true,supply_master:"authenticated-id",supply_supplier:"one",supply_initial_role:"dispatch",supply_initial_name:"Staff"}]);
+});
+
+test("Supply confirms an interrupted login without replacing the account or its password",async()=>{
+  const body={action:"create-member",email:"employee@example.test",name:"Employee",role:"manager",supplierId:"one",password};
+  const results=[
+    ["42501","pending","access_denied"],
+    ["22023","pending","assignment_conflict"],
+    ["23505","disabled","disabled"],
+    ["23505","already_active","already_active"],
+    ["network","pending","assignment_pending"],
+    ["network",null,"assignment_unconfirmed"],
+    ["network","new","assignment_unconfirmed"],
+    [null,"pending",null]
+  ];
+  for(const [failure,state,expected] of results){
+    let checks=0;
+    const call=handler({rpc:async(name,args)=>{
+      if(name==="glass_supply_login_state"){
+        checks++;
+        if(checks===1)return {data:{state:"pending",id:target}};
+        return state ? {data:{state,id:target}} : {error:{code:"timeout"}};
+      }
+      assert.equal(name,"glass_provision_factory_member");
+      assert.deepEqual(args,{in_actor:"authenticated-id",in_auth_id:target,in_supplier:"one",in_name:"Employee",in_role:"manager"});
+      return failure?{error:{code:failure}}:{};
+    }});
+    const res=await call(body);
+    if(expected)assert.deepEqual(await res.json(),{code:expected});
+    else assert.deepEqual(await res.json(),{ok:true,id:target,resumed:true});
+  }
+});
+
+test("duplicate employee registrations resolve to the current team status",async()=>{
+  let calls=0;
+  const call=handler({
+    rpc:async()=>({data:{state:calls++?"already_active":"new"}}),
+    auth:{admin:{createUser:async()=>({error:{code:"email_exists"}})}}
+  });
+  const res=await call({action:"create-member",email:"test@example.test",name:"Member",role:"production",supplierId:"one",password});
+  assert.equal(res.status,409);
+  assert.deepEqual(await res.json(),{code:"already_active"});
 });

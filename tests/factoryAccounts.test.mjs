@@ -35,6 +35,15 @@ test("duplicate Supply login is explained without silently trying a new address"
   assert.notEqual(accountMessage({code:"disabled"}),accountMessage({code:"already_active"}));
 });
 
+test("registration errors distinguish a real pending link from a rejected or unconfirmed assignment",()=>{
+  assert.match(accountMessage({code:"assignment_pending"}),/لم يكتمل/);
+  assert.match(accountMessage({code:"assignment_conflict"}),/لا تطابق/);
+  assert.match(accountMessage({code:"assignment_unconfirmed"}),/حدّث قائمة الموظفين/);
+  for (const code of ["assignment_conflict","assignment_unconfirmed","access_denied"]) {
+    assert.doesNotMatch(accountMessage({code}),/تم إنشاء|كلمة المرور الأولى/);
+  }
+});
+
 test("provisioning retries return the server result and never accept malformed responses",async()=>{
   const input={name:"Example",email:"member@example.test",supplierId:"A",role:"manager"};
   const client={functions:{invoke:async (_, {body})=>{

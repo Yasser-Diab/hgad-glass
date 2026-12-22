@@ -4,6 +4,8 @@
 .factory-settings>header>div {min-width:0;overflow-wrap:anywhere;}
 .factory-settings>header span {font-size:14px;color:var(--muted);}
 .factory-settings h2 {font-size:18px;margin:0 0 8px;}
+.factory-shell .desk-content > .factory-admin {align-content:start;align-self:stretch;min-width:0;width:100%;flex:none;}
+.factory-shell .factory-admin .scan-message {align-self:start;line-height:1.6;white-space:normal;}
 .factory-admin .panel-head h2 {display:flex;align-items:center;gap:8px;}
 .factory-settings .factory-member-create {border-top:none;margin-top:0;padding-top:0;}
 @container (min-width:1080px) {

@@ -49,29 +49,47 @@ Deno.serve(async (request) => {
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length>254 || !name || !["manager","production","dispatch"].includes(role))
     return reply(400,{ code:"invalid_input" });
-  const {data:login,error:lookupError} = await service.rpc("glass_supply_login_state",{
+  const lookup = () => service.rpc("glass_supply_login_state",{
     in_actor:user.id,in_email:email,in_supplier:supplier
   });
+  const {data:login,error:lookupError} = await lookup();
   if (lookupError?.code === "42501") return reply(403,{code:"access_denied"});
   if (lookupError || !login) return reply(503,{code:"lookup_failed"});
   if (!["new","pending"].includes(login.state)) return reply(409,{code:login.state});
+  if (login.state==="pending" && !login.id) return reply(503,{code:"lookup_failed"});
   let accountId = login.id;
   if (login.state === "new") {
     const { data,error } = await service.auth.admin.createUser({
       email,password,email_confirm:true,
-      app_metadata:{ glass_factory_only:true,supply_master:user.id,supply_supplier:supplier },
+      // The database binds this identity inside Auth's transaction, even if
+      // Auth fills in app_metadata after the initial INSERT.
+      app_metadata:{ glass_factory_only:true,supply_master:user.id,supply_supplier:supplier,
+        supply_initial_role:role,supply_initial_name:name },
       user_metadata:{ display_name:name }
     });
     if (error || !data.user) {
       const code = error?.code || "";
-      if (["email_exists","user_already_exists"].includes(code)) return reply(409,{code:"email_in_use"});
+      if (["email_exists","user_already_exists"].includes(code)) {
+        const {data:current} = await lookup();
+        return reply(409,{code:["already_active","disabled"].includes(current?.state) ? current.state : "email_in_use"});
+      }
       if (code === "weak_password" || code === "email_address_invalid") return reply(400,{code});
+      if (error?.status===429) return reply(429,{code:"over_request_rate_limit"});
       return reply(503,{code:"create_failed"});
     }
     accountId = data.user.id;
   }
-  // A retry must never reset credentials or move an already assigned identity.
+  // Idempotent confirmation also finishes interrupted registrations made by previous versions.
   const result = await service.rpc("glass_provision_factory_member",{ in_actor:user.id,in_auth_id:accountId,in_supplier:supplier,in_name:name,in_role:role });
-  if (result.error) return reply(409,{code:result.error.code === "23505" ? "already_active" : "assignment_pending"});
+  if (result.error) {
+    if (result.error.code==="42501") return reply(403,{code:"access_denied"});
+    if (result.error.code==="22023") return reply(409,{code:"assignment_conflict"});
+    const {data:current,error:checkError} = await lookup();
+    if (!checkError && ["already_active","disabled","email_in_use","another_supplier","missing_supplier"].includes(current?.state))
+      return reply(409,{code:current.state});
+    if (!checkError && current?.state==="pending" && current.id===accountId)
+      return reply(409,{code:"assignment_pending"});
+    return reply(503,{code:"assignment_unconfirmed"});
+  }
   return reply(201,{ ok:true,id:accountId,resumed:login.state === "pending" });
 });

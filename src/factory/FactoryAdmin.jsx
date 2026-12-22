@@ -50,7 +50,11 @@ export function FactoryAdmin({ client,suppliers,refresh,profile }) {
       setNotice((typeof success === "function" ? success(result) : success) + (updated ? "" : " لم تُحدّث القائمة. اضغط تحديث."));
     } catch (reason) {
       if (reason?.code === "email_in_use") setAlias(supplyAlias(draft.email));
-      if (["already_active","disabled"].includes(reason?.code)) await load();
+      if (["already_active","disabled","assignment_unconfirmed","assignment_conflict"].includes(reason?.code)) {
+        setDraft(prev=>({...prev,password:""}));
+        setSearch(""); records.change({filter:""});
+        await load();
+      }
       setNotice(accountMessage(reason));
     }
     finally { setBusy(false); }
@@ -64,7 +68,7 @@ export function FactoryAdmin({ client,suppliers,refresh,profile }) {
       setDraft({...draft,name:"",email:"",password:""});
       setSearch(""); records.change({filter:""});
       return result;
-    },(result) => result.resumed ? "اكتمل ربط الحساب. استخدم كلمة المرور الأولى للدخول." : "تم تفعيل حساب الموظف. يمكنه الآن تسجيل الدخول في Y.D Glass Supply.");
+    },(result) => result.resumed ? "اكتمل ربط حساب الموظف بالمصنع. لم تتغير كلمة المرور." : "تم تفعيل حساب الموظف. يمكنه الآن تسجيل الدخول في Y.D Glass Supply.");
   }
   function createSupplier(event) {
     event.preventDefault();

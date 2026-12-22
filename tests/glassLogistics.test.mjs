@@ -12,6 +12,7 @@ const supplyLogin = sql("20261220125901_supply_login_and_label_signal");
 const accounts = sql("20261220190608_factory_customer_ledger_and_order_codes");
 const linked = sql("20261220192456_supplier_beneficiaries_and_manual_receiving");
 const team = sql("20261222141144_factory_team_settings");
+const registration = sql("20261222155848_atomic_supply_registration");
 const uuid = (number) => `00000000-0000-4000-8000-${String(number).padStart(12,"0")}`;
 const date = "2026-12-19T12:00:00Z";
 
@@ -27,8 +28,9 @@ async function fixture(type = "text", connection, lean = false) {
       create schema auth; create schema app_private;
       grant usage on schema app_private to authenticated;
       create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
-      create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_app_meta_data jsonb default '{}');
-      create table public.users(auth_user_id uuid,display_name text,role text,is_active boolean);
+      create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,raw_app_meta_data jsonb default '{}',raw_user_meta_data jsonb default '{}');
+      create table public.users(auth_user_id uuid,display_name text,role text,is_active boolean,id text default gen_random_uuid()::text,
+        username text,email text,last_login_at timestamptz,can_view_costs boolean default false);
       create table public.suppliers(id ${type} primary key,name text);
       create table public.customers(id ${type} primary key,name text);
       create table public.supplier_payments(id ${type} primary key);
@@ -74,7 +76,11 @@ async function fixture(type = "text", connection, lean = false) {
     `);
     await db.exec(labels);
     await db.exec(logistics);
-    if (lean) await db.exec(leanSync + "\n" + supplyLogin + "\n" + accounts + "\n" + linked + "\n" + team);
+    if (lean) {
+      await db.exec(`create trigger on_auth_user_created_create_app_profile after insert on auth.users
+        for each row execute function app_private.handle_new_auth_user()`);
+      await db.exec(leanSync + "\n" + supplyLogin + "\n" + accounts + "\n" + linked + "\n" + team + "\n" + registration);
+    }
     return db;
   } catch (error) {
     if (!connection) await db.close();
@@ -222,6 +228,72 @@ test("Supply onboarding isolates existing Manager users and restricts resumption
   assert.deepEqual(delta.orders,[]);
   await issue(db,20,2);
   assert.deepEqual(await one(db,"select public.glass_sync_delta(1)"),{revision:1});
+});
+
+test("Supply binds both signup orders atomically without promoting an inactive Manager profile", async t=>{
+  const db=await fixture("text",null,true);
+  t.after(()=>db.close());
+  await one(db,"select public.glass_set_factory_master($1)",[uuid(1)]);
+  const tags={glass_factory_only:true,supply_master:uuid(1),supply_supplier:uuid(10),supply_initial_role:"manager",supply_initial_name:"Factory user"};
+  const signup=(id,meta)=>db.query(`insert into auth.users(id,email,raw_app_meta_data,raw_user_meta_data)
+    values($1,$2,$3::jsonb,'{"display_name":"Factory user"}')`,[uuid(id),"member"+id+"@example.test",JSON.stringify(meta)]);
+  const tag=(id,meta)=>db.query("update auth.users set raw_app_meta_data=$1::jsonb where id=$2",[JSON.stringify(meta),uuid(id)]);
+  const lookup=id=>one(db,"select public.glass_supply_login_state($1,$2,$3)",[uuid(1),"member"+id+"@example.test",uuid(10)]);
+  const provision=(id,role="manager")=>one(db,"select public.glass_provision_factory_member($1,$2,$3,'Factory user',$4)",[uuid(1),uuid(id),uuid(10),role]);
+  const reset=id=>one(db,"select public.glass_supply_reset_allowed($1,$2,$3)",[uuid(1),uuid(10),uuid(id)]);
+  const member=id=>one(db,"select role from app_private.glass_factory_members where auth_user_id=$1",[uuid(id)]);
+  const profile=id=>one(db,"select to_jsonb(u) from public.users u where auth_user_id=$1",[uuid(id)]);
+  await signup(6,tags);
+  assert.equal(await member(6),"manager");
+  assert.equal(await one(db,"select count(*)::int from public.users where auth_user_id=$1",[uuid(6)]),0);
+  await signup(7,{});
+  const shadow=await profile(7);
+  assert.equal(shadow.is_active,false);
+  await tag(7,tags);
+  assert.equal(await member(7),"manager");
+  assert.deepEqual(await profile(7),shadow);
+  await provision(7);
+  assert.equal((await lookup(7)).state,"already_active");
+  assert.equal(await reset(7),true);
+  await as(db,7);
+  const scope=await one(db,"select public.glass_supply_workspace()");
+  assert.equal(scope.profile.supplierId,uuid(10));
+  assert.equal(scope.profile.role,"manager");
+  assert.equal(await one(db,"select public.fixture_internal_loader()"),0);
+  await as(db,1);
+  await one(db,"select public.glass_manage_factory_member($1,'dispatch',false)",[uuid(7)]);
+  await db.exec("reset role");
+  await tag(7,{...tags,provider:"email"});
+  await assert.rejects(provision(7),/GLASS_FACTORY_MEMBER_CONFLICT/);
+  assert.equal((await lookup(7)).state,"disabled");
+  assert.equal(await member(7),"dispatch");
+
+  // Recovery for an interrupted login on an older release.
+  const legacy={glass_factory_only:true,supply_master:uuid(1),supply_supplier:uuid(10)};
+  await signup(8,{});
+  await tag(8,legacy);
+  assert.deepEqual(await lookup(8),{state:"pending",id:uuid(8)});
+  await provision(8);
+  assert.equal(await member(8),"manager");
+  await db.query("update public.users set username='member8-aaaaaaaa' where auth_user_id=$1",[uuid(8)]);
+  assert.equal(await reset(8),true);
+  for(const change of ["is_active=true","role='admin'","can_view_costs=true","last_login_at=now()","username='real_profile'","email='other@example.test'"]){
+    await db.exec("begin");
+    await db.query("update public.users set "+change+" where auth_user_id=$1",[uuid(8)]);
+    assert.equal(await reset(8),false);
+    assert.equal((await lookup(8)).state,"email_in_use");
+    await assert.rejects(provision(8),/GLASS_INVALID_FACTORY_MEMBER/);
+    await db.exec("rollback");
+  }
+  await db.query("insert into public.users(email,username,role,is_active) values('member9@example.test','existing','user',false)");
+  assert.equal((await lookup(9)).state,"email_in_use");
+  await assert.rejects(signup(12,{...tags,supply_master:uuid(2)}),/GLASS_MASTER_REQUIRED/);
+  assert.equal((await lookup(12)).state,"new");
+  await assert.rejects(signup(13,{...tags,supply_supplier:uuid(99)}),/GLASS_INVALID_FACTORY_MEMBER/);
+  assert.equal((await lookup(13)).state,"new");
+  await db.query("insert into auth.users(id,email,raw_user_meta_data) values($1,'member14@example.test',$2::jsonb)",[uuid(14),JSON.stringify(tags)]);
+  assert.equal((await lookup(14)).state,"email_in_use");
+  assert.equal(await one(db,"select count(*)::int from app_private.glass_factory_members where auth_user_id=$1",[uuid(14)]),0);
 });
 
 test("Supply managers administer their own team and defaults without access to another factory", async t=>{
